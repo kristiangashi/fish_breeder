@@ -42,7 +42,12 @@ namespace FishBreeder
             public float x, z, yaw;
             /// <summary>Its size as set by the player (wall aquarium only), as a share of its normal size.</summary>
             public float size = 1f;
+            /// <summary>A living plant's growth (0 a cutting .. 1 mature) and health; -1 growth for anything that doesn't grow (Plants/).</summary>
+            public float growth = -1f, vitality = 1f;
         }
+
+        /// <summary>Redesign hook (Plants/): a piece was built again (tank rebuilt or loaded) with its saved growth.</summary>
+        partial void PlantRestored(Placed p);
 
         readonly List<Placed> placed = new List<Placed>();
         Spot[] spots = new Spot[0];
@@ -106,8 +111,12 @@ namespace FishBreeder
             placed.Clear();
             foreach (var old in keep)
             {
-                if (!Add(old.id, WallAquarium ? old.size : 1f) || !old.moved) continue;
+                if (!Add(old.id, WallAquarium ? old.size : 1f)) continue;
                 var p = placed[placed.Count - 1];
+                p.growth = old.growth;
+                p.vitality = old.vitality;
+                PlantRestored(p);
+                if (!old.moved) continue;
                 p.moved = true;
                 p.x = old.x;
                 p.z = old.z;
@@ -131,7 +140,12 @@ namespace FishBreeder
         }
 
         /// <summary>Puts a decoration in the next free spot that suits it. False if the tank has no room.</summary>
-        public bool Add(string id) => Add(id, 1f);
+        public bool Add(string id)
+        {
+            if (!Add(id, 1f)) return false;
+            PlantRestored(placed[placed.Count - 1]);
+            return true;
+        }
 
         bool Add(string id, float size)
         {

@@ -414,8 +414,10 @@ namespace FishBreeder.Health
             float temp = OutsideBy(tank.Temperature, species.tempMin, species.tempMax) * weights.tempPenaltyPerDegree;
             float ph = OutsideBy(tank.Ph, species.phMin, species.phMax) * weights.phPenaltyPerUnit;
             float salt = OutsideBy(tank.Salinity, species.salinityMin, species.salinityMax) * weights.saltPenaltyPerPpt;
+            float dirt = (1f - tank.WaterQuality) * 0.5f;
+            NitrogenWaterStress(species, tank, ref dirt);
             float mismatch = (temp + ph + salt) * Perks.Less(PerkEffect.WiderTolerance)
-                             + (1f - tank.WaterQuality) * 0.5f
+                             + dirt
                              + (1f - tank.Oxygen) * 0.4f
                              + AlgaeStress(species, tank);
             return Mathf.Clamp01(mismatch);
@@ -468,7 +470,9 @@ namespace FishBreeder.Health
             }
             if (tank.Salinity < species.salinityMin) notes.Add("Needs salt water");
             else if (tank.Salinity > species.salinityMax) notes.Add(species.salinityMax > 5f ? "Too salty" : "Needs fresh water");
-            if (tank.WaterQuality < 0.9f) notes.Add($"Dirty water ({tank.WaterQuality * 100f:0}% clean)");
+            bool waterNoted = false;
+            NitrogenWaterNotes(species, tank, notes, ref waterNoted);
+            if (!waterNoted && tank.WaterQuality < 0.9f) notes.Add($"Dirty water ({tank.WaterQuality * 100f:0}% clean)");
             if (tank.Oxygen < 0.9f) notes.Add($"Short of oxygen ({tank.Oxygen * 100f:0}%): more air needed");
             if (tank.InBloom) notes.Add("Choking in an algal bloom: it needs a deep clean");
             if (species.eatsAlgae)
@@ -477,6 +481,10 @@ namespace FishBreeder.Health
             }
             return notes;
         }
+
+        /// <summary>Redesign hooks (Water/): how much the water's chemistry stresses this species, and what to say about it.</summary>
+        static partial void NitrogenWaterStress(Genetics.Species species, Tank tank, ref float stress);
+        static partial void NitrogenWaterNotes(Genetics.Species species, Tank tank, List<string> notes, ref bool handled);
 
         static float OutsideBy(float value, float min, float max)
         {

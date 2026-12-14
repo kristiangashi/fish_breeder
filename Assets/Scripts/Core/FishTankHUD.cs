@@ -18,7 +18,7 @@ namespace FishBreeder.Core
     /// bottom. While the shop is open everything is view-only. UI Toolkit: the layout is
     /// Resources/UI/TankHud.uxml, styled in FishBreeder.uss.
     /// </summary>
-    public class FishTankHUD : MonoBehaviour
+    public partial class FishTankHUD : MonoBehaviour
     {
         StoreTank storeTank;
         Tank tank;
@@ -603,6 +603,7 @@ namespace FishBreeder.Core
             bool can = !ReadOnly;
             DrawFeedButtons(can);
             DrawCleaning(can);
+            DrawNitrogenCare(can);
             DrawTreatWater(can);
             if (tank.Corpses.Count > 0 && ui.Button($"Remove dead fish ({tank.Corpses.Count})", "fb-button", can))
             {
@@ -636,8 +637,13 @@ namespace FishBreeder.Core
             foreach (var fish in tank.Residents) if (fish.IsPregnant) pregnant++;
             if (eggs > 0 || pregnant > 0)
                 ui.Label($"<color=#ffe9a8>{(eggs > 0 ? $"{eggs} eggs" : "")}{(eggs > 0 && pregnant > 0 ? ", " : "")}{(pregnant > 0 ? $"{pregnant} pregnant" : "")} (see Breeding)</color>");
-            float water = tank.WaterQualityChangeNextStep;
-            Bar("Water quality", tank.WaterQuality, true, null, StepArrows(water, true), StepTip(water));
+            bool waterDrawn = false;
+            DrawNitrogenSpecs(ref waterDrawn);
+            if (!waterDrawn)
+            {
+                float water = tank.WaterQualityChangeNextStep;
+                Bar("Water quality", tank.WaterQuality, true, null, StepArrows(water, true), StepTip(water));
+            }
             DrawAlgae();
             Bar("Oxygen", tank.Oxygen, true, null, "");
             if (!tank.HasHeater) DrawTemperature();
@@ -726,6 +732,13 @@ namespace FishBreeder.Core
 
         static string StepTip(float change) => Mathf.Abs(change) < 0.005f ? "No change at the next time step" : $"{(change > 0f ? "+" : "-")}{Mathf.Abs(change) * 100f:0}% at the next time step";
 
+        // Redesign hooks: the nitrogen cycle's care buttons and meter (Water/), breeder gear
+        // (Breeding/) and living plants (Plants/). Each does nothing without its module's files.
+        partial void DrawNitrogenCare(bool can);
+        partial void DrawNitrogenSpecs(ref bool drawn);
+        partial void DrawBreederGear(bool can);
+        partial void DrawLivingPlants(bool can);
+
         void DrawTemperature()
         {
             var liked = KnownTemperatureRange(out bool allKnown);
@@ -775,6 +788,7 @@ namespace FishBreeder.Core
                     ui.Label($"<color=#ffb3d9>Pregnant: {fish.FishName} ({fish.SpeciesLabel}), due in {BreedingSystem.Steps(fish.StepsToBirth)}</color>");
                 }
             if (any) ui.Space(4f);
+            DrawBreederGear(!ReadOnly);
             DrawStockBook();
             var lines = BreedingSystem.Readiness(tank);
             foreach (var line in lines) ui.Label($"<color=#c9d7e8>{line}</color>");
@@ -854,6 +868,7 @@ namespace FishBreeder.Core
                 else if (ui.Button(label, "fb-button", can) && Economy.TrySpend(salt, "changing a tank's water", MoneyKind.Care)) tank.SetSaltwater(!tank.IsSaltwater);
             }
             DrawDecorations(can);
+            DrawLivingPlants(can);
             DrawBackgroundSetup(can);
             DrawTankType(can);
 #if UNITY_EDITOR

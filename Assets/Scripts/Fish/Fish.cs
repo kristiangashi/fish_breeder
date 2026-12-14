@@ -167,7 +167,9 @@ namespace FishBreeder
             {
                 bool wasFry = Stage == LifeStage.Fry;
                 bool wasHidden = IdentityHidden;
-                growth = Mathf.Min(1f, growth + daysPerStep / Mathf.Max(0.5f, species.daysToAdult) * Perks.More(PerkEffect.FasterGrowth));
+                float rate = Perks.More(PerkEffect.FasterGrowth);
+                if (Stage == LifeStage.Fry) GearFryGrowth(ref rate);
+                growth = Mathf.Min(1f, growth + daysPerStep / Mathf.Max(0.5f, species.daysToAdult) * rate);
                 ApplyGrowthScale();
                 if (wasFry && Stage != LifeStage.Fry) GrowOutOfFry(wasHidden);
                 if (growth >= 1f) GrewUp();
@@ -176,6 +178,9 @@ namespace FishBreeder
             if (BreedCooldown > 0) BreedCooldown--;
             if (stepsSinceFavourite < 99) stepsSinceFavourite++;
         }
+
+        /// <summary>Redesign hook (Breeding/BreederGear.cs): a brine shrimp hatchery grows fry faster.</summary>
+        partial void GearFryGrowth(ref float rate);
 
         /// <summary>A grey fry has grown enough to show what it really is: swap in its own model and colours.</summary>
         void GrowOutOfFry(bool wasHidden)

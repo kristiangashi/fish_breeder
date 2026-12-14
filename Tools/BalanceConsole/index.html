@@ -500,6 +500,7 @@ const TABS = [
   ["shop", "Shop & customers"],
   ["timeStep", "Time steps"],
   ["algae", "Algae & cleaning"],
+  ["redesign", "Water cycle, breeding & plants"],
   ["health", "Health"],
   ["store", "Store & supplier"],
   ["stock", "Eggs, decor & quality"],
@@ -1115,6 +1116,26 @@ const SECTION_HINTS = {
   reputation: "Reputation (Y in game) and finances (F). Every complaint a shopper makes is counted; at closing, the share of visitors who made it joins a fading memory (Complaint memory), and that share × Penalty per share, up to Most it takes off, comes off foot traffic or the chance of a sale. Rooms are on the Store & supplier tab (Stars needed). The finances screen opens up in parts, set below.",
   rules: "General rules: feeding and disease from meals, water basics, breeding.",
 };
+
+// The redesign modules, each its own balance section. A module whose code was taken out of the
+// game has no section in the file, so its card simply doesn't show. "enabled" turns one off.
+const REDESIGN_MODULES = [
+  ["nitrogen", "1. Nitrogen cycle (water)", "Fish waste and food make ammonia (yellow test). Bacteria turn it into nitrite (pink), then nitrate (purple). Water changes, plants and algae take nitrate out. Bacteria colonies grow to match the waste, slowly, on the tank's surfaces and filter. Levels are in ppm, per standard tank. Fish tolerate less of each the rarer they are (tables below)."],
+  ["tankRoles", "2. Tank types: breeder, display, for sale", "Each type keeps its water differently: how many water changes a session, how much bacteria its surfaces hold, how fast an unused colony starves. Display tanks earn Mature and Self-sustaining badges that bring customers."],
+  ["breedingOdds", "3. Breeding odds and fry survival", "How likely fish breed by tank type, and how often fry die each time step: a base loss by tank type plus the water's chemistry against the fry's (low) tolerance."],
+  ["breederGear", "4. Breeder tank gear", "Upgrades only breeder tanks can have, bought once per tank on its Breeding tab."],
+  ["livingPlants", "5. Living plants", "Plants grow from cutting to mature on nitrate, take nitrate out of the water, melt when starved, and can be trimmed for cuttings to replant or sell."],
+];
+
+function renderRedesign() {
+  const cards = [el("p", { class: "hint" }, "The water, tank type, breeding and plant redesign. Each part can be switched off with its Enabled box (the old rules come back).")];
+  for (const [key, title, hint] of REDESIGN_MODULES) {
+    if (!data[key]) continue;
+    cards.push(el("div", { class: "card" }, el("h2", {}, title), el("p", { class: "hint" }, hint), objectForm(data[key])));
+  }
+  if (cards.length === 1) cards.push(el("p", {}, "No redesign modules are in this build."));
+  return cards;
+}
 
 function renderSection(key) {
   const cards = [el("p", { class: "hint" }, SECTION_HINTS[key] || "")];
@@ -3244,6 +3265,7 @@ function render() {
     case "dives": content = renderDives(); break;
     case "sizes": content = renderSizes(); break;
     case "algae": content = renderAlgae(); break;
+    case "redesign": content = renderRedesign(); break;
     default: content = renderSection(tab);
   }
   if (WATER_TABS.has(tab)) content = [waterTabs(), ...content];

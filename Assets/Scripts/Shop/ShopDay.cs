@@ -115,6 +115,7 @@ namespace FishBreeder.Shop
                 t.attractiveness = AttractivenessTraffic(out t.attractivenessAverage);
                 t.perks = Perks.More(PerkEffect.MoreCustomers);
                 t.complaints = Reputation.TrafficMultiplier;
+                RolesTraffic(ref t);
                 return t;
             }
         }
@@ -193,12 +194,17 @@ namespace FishBreeder.Shop
             GameLog.Add($"Closed for the day: {today.visitors} visitors, {today.fishSold} fish sold, {Economy.Format(today.earnings)} earned.");
             GameLog.Add("During the day in the tanks:");
             today.tanks = TimeStep.Run(layout.Tanks);
+            PlantsShopClosed(today.visitors);
             Progression.Award(XpTrack.Shopkeeping, Mathf.RoundToInt(Balance.Data.progression.xpPerReviewStar * today.stars));
             PlayLog.ShopClosed(today.visitors, today.fishSold, today.earnings, today.stars, false);
             var report = today;
             today = null;
             StartEvening(report);
         }
+
+        // Redesign hooks: mature display tanks bring customers (Roles/), shoppers buy plant cuttings (Plants/).
+        partial void RolesTraffic(ref Traffic traffic);
+        partial void PlantsShopClosed(int visitors);
 
         void StartEvening(DayReport report)
         {

@@ -134,6 +134,7 @@ namespace FishBreeder
         {
             if (Tank == null) return;
             float chance = Balance.Data.timeStep.eggLossInFilthyWater * Mathf.Clamp01((0.5f - Tank.WaterQuality) * 2f) * Perks.Less(PerkEffect.HardyEggs);
+            EggLoss(ref chance);
             if (chance <= 0f) return;
             for (int i = genomes.Count - 1; i >= 0; i--)
             {
@@ -142,6 +143,9 @@ namespace FishBreeder
                 if (i < transform.childCount) Destroy(transform.GetChild(i).gameObject);
             }
         }
+
+        /// <summary>Redesign hook (Breeding/): eggs lost to the water's chemistry and the tank's gear.</summary>
+        partial void EggLoss(ref float chance);
 
         int Hatch()
         {

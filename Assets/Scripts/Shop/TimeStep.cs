@@ -15,7 +15,7 @@ namespace FishBreeder.Shop
     /// spreads or strikes, compatible pairs may breed, each fish in poor health rolls for death, and
     /// finally predators hunt and rivals in crowded tanks nip each other.
     /// </summary>
-    public static class TimeStep
+    public static partial class TimeStep
     {
         public static string Run(IReadOnlyList<StoreTank> tanks)
         {
@@ -48,8 +48,14 @@ namespace FishBreeder.Shop
                 // The seller's finds sit alone in their holding tanks: nothing breeds there.
                 if (storeTank.Role == TankRole.Holding) continue;
                 float chance = (storeTank.Role == TankRole.Breeder ? balance.pregnancyChanceBreederTank : balance.pregnancyChanceOtherTank) * Perks.More(PerkEffect.BreedingChance);
-                conceived += BreedingSystem.ChanceBreeding(storeTank.Tank, chance);
+                BreedingOddsChance(storeTank, ref chance);
+                GearBreedingChance(storeTank, ref chance);
+                conceived += BreedingSystem.ChanceBreeding(storeTank.Tank, Mathf.Clamp01(chance));
             }
+
+            // Fry that don't make it (Breeding/FrySurvival.cs), before anyone's health is settled.
+            int fryLost = 0;
+            FrySurvival(tanks, ref fryLost);
 
             // Every fish's health is settled before anyone dies, so one death can't set off a chain of
             // "rot from dead tank mates" deaths within the same time step. Health only ever moves here.
@@ -94,6 +100,7 @@ namespace FishBreeder.Shop
             if (conceived > 0) parts.Add(conceived == 1 ? "a new pregnancy or clutch of eggs" : $"{conceived} new pregnancies or clutches of eggs");
             if (fellIll > 0) parts.Add($"{fellIll} fish fell ill");
             if (died > 0) parts.Add($"{died} died");
+            if (fryLost > 0) parts.Add(fryLost == 1 ? "a fry didn't make it" : $"{fryLost} fry didn't make it");
             if (eaten > 0) parts.Add(eaten == 1 ? "a fish was eaten by a tank mate" : $"{eaten} fish were eaten by tank mates");
             if (wounded > 0) parts.Add(wounded == 1 ? "a fish was bitten or nipped" : $"{wounded} fish were bitten or nipped");
             if (marketed > 0) parts.Add(marketed == 1 ? "a fish from the aquarium went to the fish market" : $"{marketed} fish from the aquarium went to the fish market");
@@ -101,5 +108,11 @@ namespace FishBreeder.Shop
             GameLog.Add(summary);
             return summary;
         }
+
+        // Redesign hooks: breeding odds by tank type (Breeding/BreedingOdds.cs), breeder gear
+        // (Breeding/BreederGear.cs) and fry deaths (Breeding/FrySurvival.cs).
+        static partial void BreedingOddsChance(StoreTank tank, ref float chance);
+        static partial void GearBreedingChance(StoreTank tank, ref float chance);
+        static partial void FrySurvival(IReadOnlyList<StoreTank> tanks, ref int lost);
     }
 }

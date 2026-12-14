@@ -951,8 +951,9 @@ namespace FishBreeder.Core
         public int infertileAtDamage = 2;
     }
 
+    /// <summary>All the balance sections. Partial: the redesign modules (Water/, Roles/, Breeding/, Plants/) each add their own section.</summary>
     [Serializable]
-    public class BalanceData
+    public partial class BalanceData
     {
         /// <summary>Which round of default changes this file has been through (see <see cref="Balance.Upgrade"/>).</summary>
         public int dataVersion = Balance.CurrentDataVersion;

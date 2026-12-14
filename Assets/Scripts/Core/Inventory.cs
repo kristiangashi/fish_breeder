@@ -16,7 +16,11 @@ namespace FishBreeder.Core
         {
             decorations.Clear();
             backgrounds.Clear();
+            PlantsReset();
         }
+
+        /// <summary>Redesign hook (Plants/): a new game has no plant cuttings.</summary>
+        static partial void PlantsReset();
 
         public static int Decorations(string id) => id != null && decorations.TryGetValue(id, out var n) ? n : 0;
         public static int Backgrounds(string id) => id != null && backgrounds.TryGetValue(id, out var n) ? n : 0;

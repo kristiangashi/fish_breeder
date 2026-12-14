@@ -410,14 +410,21 @@ namespace FishBreeder
             if (!corpses.Contains(fish)) corpses.Add(fish);
         }
 
-        public void Pollute(float amount) => waterQuality = Mathf.Clamp01(waterQuality - amount);
+        public void Pollute(float amount)
+        {
+            bool handled = false;
+            NitrogenPollute(amount, ref handled);
+            if (!handled) waterQuality = Mathf.Clamp01(waterQuality - amount);
+        }
 
         /// <summary>Water conditioner: resets pH for the water type, kills pests, freshens a little.</summary>
         public void TreatWater()
         {
             ph = IsSaltwater ? 8.1f : 7.0f;
             pests = false;
-            waterQuality = Mathf.Clamp01(waterQuality + 0.1f);
+            float freshened = 0.1f;
+            NitrogenTreatWater(ref freshened);
+            waterQuality = Mathf.Clamp01(waterQuality + freshened);
             GameLog.Add($"Water treated: pH {ph:0.0}, pests gone.");
             var inner = InnerBounds;
             Fx.Bubbles(new Vector3(inner.center.x, inner.min.y + 0.03f, inner.center.z), 14, SurfaceY, inner.extents.x * 0.6f);
@@ -537,7 +544,10 @@ namespace FishBreeder
         public void OnTimeStep()
         {
             var balance = Balance.Data.timeStep;
-            waterQuality = Mathf.Clamp01(waterQuality - WaterQualityLoss);
+            // The redesign's nitrogen cycle (Water/) replaces the plain water quality drop when it's on.
+            bool waterHandled = false;
+            NitrogenTimeStep(ref waterHandled);
+            if (!waterHandled) waterQuality = Mathf.Clamp01(waterQuality - WaterQualityLoss);
             UpdateAlgae();
             float neutral = IsSaltwater ? 8.1f : 7f;
             ph = Mathf.MoveTowards(ph, neutral - 1.2f, balance.phDriftPerStep * (1f - waterQuality) * 2f);
@@ -556,7 +566,23 @@ namespace FishBreeder
             else temperature = GameConfig.Active.roomTemperature;
             ResetCleans();
             FedSinceTimeStep = false;
+            PlantsTimeStep();
+            RolesTimeStep();
         }
+
+        // Extension points for the water, tank role, breeding and plant redesign. Each is filled in
+        // by its own module's files (Water/, Roles/, Plants/...); with a module's files deleted, its
+        // hooks do nothing and the game plays as before.
+        partial void NitrogenTimeStep(ref bool handled);
+        partial void NitrogenPollute(float amount, ref bool handled);
+        partial void NitrogenTreatWater(ref float qualityAdded);
+        partial void NitrogenFeeding(bool algaeWafers);
+        partial void NitrogenAlgaeLoad(ref float load);
+        partial void NitrogenAlgaeCapacity(ref float capacity);
+        partial void NitrogenClean(ref float qualityRestored);
+        partial void NitrogenDeepClean();
+        partial void PlantsTimeStep();
+        partial void RolesTimeStep();
 
         public Vector3 RandomPoint(float margin)
         {

@@ -327,8 +327,9 @@ namespace FishBreeder.Core
     [Serializable] public class KeyInt { public string key; public int value; }
     [Serializable] public class KeyFloat { public string key; public float value; }
 
+    /// <summary>The whole save. Partial: the redesign modules add their own fields.</summary>
     [Serializable]
-    public class SaveData
+    public partial class SaveData
     {
         public int version;
         public string savedAt;
@@ -470,8 +471,9 @@ namespace FishBreeder.Core
         }
     }
 
+    /// <summary>One tank in the save. Partial: the redesign modules add their own fields.</summary>
     [Serializable]
-    public class TankSave
+    public partial class TankSave
     {
         public int slot;
         public string role;
@@ -505,6 +507,8 @@ namespace FishBreeder.Core
         public string id;
         public bool moved;
         public float x, z, yaw, size = 1f;
+        /// <summary>A living plant's growth (0 a cutting .. 1 mature, more is overgrown) and health; -1 growth for anything else (Plants/).</summary>
+        public float growth = -1f, vitality = 1f;
     }
 
     [Serializable]
@@ -578,13 +582,19 @@ namespace FishBreeder.Core
         {
             d.decorations = SaveGame.Pairs(decorations, k => k);
             d.backgrounds = SaveGame.Pairs(backgrounds, k => k);
+            PlantsSave(d);
         }
 
         internal static void Load(SaveData d)
         {
             SaveGame.Fill(decorations, d.decorations);
             SaveGame.Fill(backgrounds, d.backgrounds);
+            PlantsLoad(d);
         }
+
+        // Redesign hooks (Plants/): plant cuttings on hand.
+        static partial void PlantsSave(SaveData d);
+        static partial void PlantsLoad(SaveData d);
     }
 
     public static partial class Progression
@@ -983,6 +993,9 @@ namespace FishBreeder
             foreach (var clutch in EggClutch.All) if (clutch != null && clutch.Tank == this) s.eggs.Add(clutch.Save());
             foreach (var fish in residents) if (fish != null) s.fish.Add(fish.Save());
             foreach (var fish in corpses) if (fish != null) s.fish.Add(fish.Save());
+            SaveNitrogen(s);
+            SaveRoles(s);
+            SaveGear(s);
             return s;
         }
 
@@ -1024,7 +1037,18 @@ namespace FishBreeder
             decor.Load(s.decor);
             if (s.eggs != null) foreach (var clutch in s.eggs) EggClutch.Restore(this, clutch);
             if (s.fish != null) foreach (var fish in s.fish) Fish.Restore(this, fish);
+            LoadNitrogen(s);
+            LoadRoles(s);
+            LoadGear(s);
         }
+
+        // Redesign hooks: each module saves its own part of the tank.
+        partial void SaveNitrogen(TankSave s);
+        partial void LoadNitrogen(TankSave s);
+        partial void SaveRoles(TankSave s);
+        partial void LoadRoles(TankSave s);
+        partial void SaveGear(TankSave s);
+        partial void LoadGear(TankSave s);
 
         static InstalledEquipment Kind(InstalledEquipment item, EquipmentKind kind)
         {
@@ -1039,7 +1063,7 @@ namespace FishBreeder
         internal List<DecorSave> Save()
         {
             var list = new List<DecorSave>();
-            foreach (var p in placed) list.Add(new DecorSave { id = p.id, moved = p.moved, x = p.x, z = p.z, yaw = p.yaw, size = p.size });
+            foreach (var p in placed) list.Add(new DecorSave { id = p.id, moved = p.moved, x = p.x, z = p.z, yaw = p.yaw, size = p.size, growth = p.growth, vitality = p.vitality });
             return list;
         }
 
@@ -1051,8 +1075,12 @@ namespace FishBreeder
             if (saved != null)
                 foreach (var s in saved)
                 {
-                    if (!Add(s.id, WallAquarium ? Mathf.Max(0.01f, s.size) : 1f) || !s.moved) continue;
+                    if (!Add(s.id, WallAquarium ? Mathf.Max(0.01f, s.size) : 1f)) continue;
                     var p = placed[placed.Count - 1];
+                    p.growth = s.growth;
+                    p.vitality = s.vitality;
+                    PlantRestored(p);
+                    if (!s.moved) continue;
                     p.moved = true;
                     p.x = s.x;
                     p.z = s.z;

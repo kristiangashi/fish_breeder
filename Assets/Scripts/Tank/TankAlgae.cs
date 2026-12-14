@@ -151,7 +151,15 @@ namespace FishBreeder
         }
 
         /// <summary>Everything that feeds algae, in tiny fish.</summary>
-        public float AlgaeLoad => Mathf.Max(0f, AlgaeRules.naturalLoad * AlgaeSizeScale + FishLoad + FeedingLoad + PlantLoad + DecorationLoad);
+        public float AlgaeLoad
+        {
+            get
+            {
+                float load = Mathf.Max(0f, AlgaeRules.naturalLoad * AlgaeSizeScale + FishLoad + FeedingLoad + PlantLoad + DecorationLoad);
+                NitrogenAlgaeLoad(ref load);
+                return load;
+            }
+        }
 
         /// <summary>Fish the working filter handles, with the Steady filters perk (0 without one).</summary>
         public int FilterFishCapacity => FilterWorking ? Mathf.Max(0, filter.Info.fishCapacity + Perks.Count(PerkEffect.FilterFish)) : 0;
@@ -162,8 +170,10 @@ namespace FishBreeder
             get
             {
                 var a = AlgaeRules;
-                return Mathf.Max(0.5f, a.tankCapacity * AlgaeSizeScale + FilterFishCapacity * a.filterCapacityShare + AlgaeEaterCount * a.eaterCapacity
+                float capacity = Mathf.Max(0.5f, a.tankCapacity * AlgaeSizeScale + FilterFishCapacity * a.filterCapacityShare + AlgaeEaterCount * a.eaterCapacity
                                        + a.capacityPerFishkeepingLevel * (Progression.Fishkeeping - 1));
+                NitrogenAlgaeCapacity(ref capacity);
+                return Mathf.Max(0.5f, capacity);
             }
         }
 
@@ -281,7 +291,9 @@ namespace FishBreeder
             var before = algaeStage;
             int floor = a.cleanLeavesHealthy ? Mathf.Min((int)algaeStage, (int)AlgaeStage.HealthyGreen) : 0;
             algaeStage = (AlgaeStage)Mathf.Max(floor, (int)algaeStage - Mathf.Max(0, a.cleanStages));
-            waterQuality = Mathf.Clamp01(waterQuality + CleanQualityRestored);
+            float restored = CleanQualityRestored;
+            NitrogenClean(ref restored);
+            waterQuality = Mathf.Clamp01(waterQuality + restored);
             Progression.Award(XpTrack.Fishkeeping, Balance.Data.progression.xpCleanTank);
             Progression.Count(GoalKind.CleanTanks);
             Fx.Sparkle(InnerBounds);
@@ -339,6 +351,7 @@ namespace FishBreeder
                 fish.Health.Injure(injury.amount, injury.text);
                 hurt.Add($"{fish.FishName} ({injury.text})");
             }
+            NitrogenDeepClean();
             Progression.Award(XpTrack.Fishkeeping, Balance.Data.progression.xpDeepClean);
             Progression.Count(GoalKind.CleanTanks);
             Fx.Sparkle(InnerBounds, 14);
@@ -353,6 +366,7 @@ namespace FishBreeder
         {
             if (algaeWafers) wafers++;
             else feedings++;
+            NitrogenFeeding(algaeWafers);
         }
 
         /// <summary>Developer: sets the algae stage (Bloom starts a bloom at once, with its deaths and illness).</summary>

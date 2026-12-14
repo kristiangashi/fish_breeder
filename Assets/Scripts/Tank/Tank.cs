@@ -114,6 +114,17 @@ namespace FishBreeder
         /// <summary>Dead fish floating at the top until the player removes them.</summary>
         public IReadOnlyList<Fish> Corpses => corpses;
         public float WaterQuality => waterQuality;
+        /// <summary>How dirty the water is for fry (0..1): water quality lost, or with the nitrogen cycle only what ammonia and nitrite cost (what the test tubes show as danger).</summary>
+        public float FryDirt
+        {
+            get
+            {
+                float dirt = 1f - waterQuality;
+                NitrogenFryDirt(ref dirt);
+                return Mathf.Clamp01(dirt);
+            }
+        }
+        partial void NitrogenFryDirt(ref float dirt);
         public float Temperature => temperature;
         public float Ph => ph;
         public float Salinity => salinity;

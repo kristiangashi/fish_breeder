@@ -24,11 +24,11 @@ namespace FishBreeder.Core
         [Tooltip("Per tank type: breeding chance multiplier (on the Time steps tab's chance for that tank), and each fry's chance of dying each time step before water.")]
         public List<TankBreedingBalance> roles = TankBreedingBalance.CreateDefaults();
         [Tooltip("Fry take water this many times worse than grown fish of their kind (their water stress is multiplied by it).")]
-        public float fryFragility = 3f;
+        public float fryFragility = 2f;
         [Tooltip("Fry feel dirty water (waste, ammonia, nitrite) far sooner than grown fish: water stress per 100% of water quality lost.")]
-        public float fryDirtStress = 1.5f;
+        public float fryDirtStress = 1f;
         [Tooltip("Each fry's chance of dying per time step for each unit of water stress (0..1).")]
-        public float fryLossPerStress = 0.5f;
+        public float fryLossPerStress = 0.35f;
         [Tooltip("Extra chance of dying per time step for each rarity step above Common.")]
         public float fryLossPerRarity = 0.03f;
         [Tooltip("Each Fishkeeping level past 1 cuts fry and egg deaths by this share, up to the most below.")]
@@ -92,17 +92,21 @@ namespace FishBreeder.Shop
         /// <summary>How hard the water is on a fry of this kind (0..1): its grown kind's stress, times fry fragility.</summary>
         public static float FryWaterStress(Species species, Tank tank) =>
             species == null || tank == null ? 0f
-                : Mathf.Clamp01(FishHealth.EnvironmentMismatch(species, tank) * Mathf.Max(0f, Odds.fryFragility) + (1f - tank.WaterQuality) * Mathf.Max(0f, Odds.fryDirtStress));
+                : Mathf.Clamp01(FishHealth.EnvironmentMismatch(species, tank) * Mathf.Max(0f, Odds.fryFragility) + tank.FryDirt * Mathf.Max(0f, Odds.fryDirtStress));
 
         /// <summary>A fry's chance of dying at this time step in this tank, before gear.</summary>
-        public static float FryLossChance(StoreTank storeTank, Fish fry, out bool waterMostly)
+        public static float FryLossChance(StoreTank storeTank, Fish fry, out bool waterMostly) => FryLossChance(storeTank, fry, out waterMostly, out _);
+
+        public static float FryLossChance(StoreTank storeTank, Fish fry, out bool waterMostly, out bool unsteady)
         {
             var o = Odds;
             var r = o.For(storeTank.Role);
             float baseLoss = r != null ? r.fryLoss : 0.05f;
             float water = FryWaterStress(fry.Species, storeTank.Tank) * o.fryLossPerStress;
             float rarity = fry.Species != null ? (int)fry.Species.rarity * o.fryLossPerRarity : 0f;
-            waterMostly = water > baseLoss;
+            // Blamed on the water only when it's really dirty (ammonia or nitrite the tubes show); otherwise heat, pH or air swings.
+            waterMostly = water > baseLoss && storeTank.Tank.FryDirt >= 0.1f;
+            unsteady = water > baseLoss && !waterMostly;
             return (baseLoss + water + rarity) * (1f - o.Saved);
         }
 
@@ -119,21 +123,23 @@ namespace FishBreeder.Shop
                     if (fish != null && !fish.IsDead && fish.Stage == LifeStage.Fry) fry.Add(fish);
                 if (fry.Count == 0) continue;
                 int most = Mathf.Max(1, Mathf.FloorToInt(fry.Count * Mathf.Clamp01(o.mostLostPerStep)));
-                int here = 0, byWater = 0;
+                int here = 0, byWater = 0, byUnsteady = 0;
                 foreach (var fish in fry)
                 {
                     if (here >= most) break;
-                    float chance = FryLossChance(storeTank, fish, out bool water);
+                    float chance = FryLossChance(storeTank, fish, out bool water, out bool unsteady);
                     GearFryLoss(storeTank, fish, ref chance);
                     if (!GameRandom.Chance(Mathf.Clamp01(chance))) continue;
-                    fish.Die(water ? "a weak start in poor water" : storeTank.Role == TankRole.Breeder ? "a weak start" : "being eaten by tank mates");
+                    fish.Die(water ? "a weak start in poor water" : unsteady ? "a weak start in unsteady water (heat, pH or air)" : storeTank.Role == TankRole.Breeder ? "a weak start" : "being eaten by tank mates");
                     here++;
                     if (water) byWater++;
+                    if (unsteady) byUnsteady++;
                 }
                 if (here == 0) continue;
                 lost += here;
                 GameLog.Add($"{here} fry in {storeTank.Title} didn't make it"
-                            + (byWater * 2 >= here ? ": the water is too harsh for them. Test it and change it." : storeTank.Role == TankRole.Breeder ? "." : ": in a busy tank most fry get eaten. A breeder tank saves more."));
+                            + (byWater * 2 >= here ? ": the water is too harsh for them. Test it and change it."
+                               : byUnsteady * 2 >= here ? ": fry need steady water. Check the heater, the pH and the air." : storeTank.Role == TankRole.Breeder ? "." : ": in a busy tank most fry get eaten. A breeder tank saves more."));
             }
         }
 

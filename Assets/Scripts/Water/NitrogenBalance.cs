@@ -33,7 +33,7 @@ namespace FishBreeder.Core
 
         [Header("Bacteria (in tiny fish they can handle)")]
         [Tooltip("Both colonies in a brand new tank (a little comes in on the gravel).")]
-        public float startingBacteria = 2f;
+        public float startingBacteria = 0.5f;
         [Tooltip("The least a colony ever falls to, even starved.")]
         public float bacteriaFloor = 0.3f;
         [Tooltip("Most bacteria the gravel and glass of the standard tank hold (bigger tanks hold more). Tank types change this (Tank types section).")]
@@ -65,7 +65,7 @@ namespace FishBreeder.Core
         [Range(0f, 1f)] public float bigChangeShockChance = 0.15f, bigChangeShock = 0.12f;
         [Tooltip("A bottle of live bacteria: price, and how much it adds to both colonies.")]
         public int bottledBacteriaPrice = 15;
-        public float bottledBacteria = 4f;
+        public float bottledBacteria = 2f;
         [Tooltip("Fishless cycling: a dose of ammonia for an empty tank, its price and ppm (in the standard tank).")]
         public int ammoniaDosePrice = 2;
         public float ammoniaDose = 0.5f;
@@ -80,9 +80,9 @@ namespace FishBreeder.Core
 
         [Header("Algae: a symptom of nitrate")]
         [Tooltip("Algae load per ppm of nitrate (in tiny fish, against the algae capacity on the Algae tab). The fish and feeding loads there no longer count: they work through nitrate.")]
-        public float algaeLoadPerNitrate = 0.15f;
+        public float algaeLoadPerNitrate = 0.08f;
         [Tooltip("Nitrate algae eat each time step at Healthy green, Overgrown and Bloom.")]
-        public float algaeNitrateUptake = 1f;
+        public float algaeNitrateUptake = 0.25f;
         [Tooltip("The filter no longer holds algae back (it only houses bacteria): share of its old algae capacity kept.")]
         [Range(0f, 1f)] public float filterAlgaeShare;
 
@@ -127,10 +127,10 @@ namespace FishBreeder.Core
         {
             Make(SpeciesRarity.Common, 2f, 2f, 100f),
             Make(SpeciesRarity.Uncommon, 1f, 1f, 60f),
-            Make(SpeciesRarity.Rare, 0.5f, 0.5f, 40f),
-            Make(SpeciesRarity.Exotic, 0.25f, 0.25f, 30f),
-            Make(SpeciesRarity.Legendary, 0.15f, 0.15f, 20f),
-            Make(SpeciesRarity.Ancient, 0.1f, 0.1f, 15f),
+            Make(SpeciesRarity.Rare, 0.5f, 0.5f, 30f),
+            Make(SpeciesRarity.Exotic, 0.25f, 0.25f, 22f),
+            Make(SpeciesRarity.Legendary, 0.15f, 0.15f, 15f),
+            Make(SpeciesRarity.Ancient, 0.1f, 0.1f, 10f),
         };
     }
 

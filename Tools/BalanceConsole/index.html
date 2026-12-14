@@ -1711,7 +1711,9 @@ function simulate(setup, B, seed) {
   };
 
   const saved = O ? clamp01(Math.min(O.mostSaved, O.savedPerFishkeepingLevel * (setup.level - 1))) : 0;
-  const fryWaterStress = (s, t) => (!s || !O ? 0 : clamp01(envMismatch(s, t) * Math.max(0, O.fryFragility) + (1 - t.wq) * Math.max(0, O.fryDirtStress)));
+  // Fry feel ammonia and nitrite (what the tubes show), not nitrate, with the nitrogen cycle on (Tank.FryDirt).
+  const fryDirt = (t) => (N ? clamp01(t.amm * N.qualityPerAmmonia + t.nit * N.qualityPerNitrite) : clamp01(1 - t.wq));
+  const fryWaterStress = (s, t) => (!s || !O ? 0 : clamp01(envMismatch(s, t) * Math.max(0, O.fryFragility) + fryDirt(t) * Math.max(0, O.fryDirtStress)));
 
   const comfort = (f, t) => {
     let c = 0.75, liked = 0, sameKind = 0;
@@ -2120,7 +2122,7 @@ function simulate(setup, B, seed) {
           const hatch = hasGear(t, "Hatchery"); if (hatch) p -= Math.max(0, hatch.amount2);
         }
         if (!chance(clamp01(p))) continue;
-        killFish(t, f, water > base ? "a weak start in poor water" : t.cfg.role === 2 ? "a weak start" : "being eaten by tank mates", false);
+        killFish(t, f, water > base ? (fryDirt(t) >= 0.1 ? "a weak start in poor water" : "a weak start in unsteady water (heat, pH or air)") : t.cfg.role === 2 ? "a weak start" : "being eaten by tank mates", false);
         here++; out.fryLost++;
       }
     }

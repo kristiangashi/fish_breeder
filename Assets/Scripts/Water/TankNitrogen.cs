@@ -229,6 +229,13 @@ namespace FishBreeder
             return Mathf.Clamp(colony, n.bacteriaFloor, Mathf.Max(n.bacteriaFloor, room));
         }
 
+        partial void NitrogenFryDirt(ref float dirt)
+        {
+            // Fry feel ammonia and nitrite (what the tubes show), not nitrate below their kind's limit.
+            if (!NitrogenOn) return;
+            dirt = Mathf.Clamp01(ammonia * N.qualityPerAmmonia + nitrite * N.qualityPerNitrite);
+        }
+
         partial void NitrogenPollute(float amount, ref bool handled)
         {
             if (!NitrogenOn) return;

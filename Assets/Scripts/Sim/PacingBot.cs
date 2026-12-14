@@ -51,7 +51,7 @@ namespace FishBreeder.Sim
     /// XP), the way its <see cref="BotStyle"/> says. It also notes a few numbers per day for the
     /// pacing report.
     /// </summary>
-    public class PacingBot : IDayBot
+    public partial class PacingBot : IDayBot
     {
         readonly BotStyle style;
         readonly StoreLayout store;
@@ -68,6 +68,9 @@ namespace FishBreeder.Sim
         public int GrandmaRescues { get; private set; }
         public List<string> Events { get; } = new List<string>();
         public Dictionary<string, int> DeathCauses { get; } = new Dictionary<string, int>();
+        /// <summary>Running totals the redesign modules keep (water changes, tests, gear bought...), by name.</summary>
+        public Dictionary<string, float> Counters { get; } = new Dictionary<string, float>();
+        public void Count(string name, float by = 1f) { Counters.TryGetValue(name, out var n); Counters[name] = n + by; }
         readonly int[] deathsByRarity = new int[8];
         /// <summary>The to-do list's water line: below it a tank needs wiping.</summary>
         const float ChoreWater = 0.75f;
@@ -106,11 +109,90 @@ namespace FishBreeder.Sim
             Equip();
             if (style.mixes) PairForMixes();
             SortFish();
+            Progress();
             Expand();
             Equip();
+            BotGear();
+            BotPlants();
             SortByWater();
             ThinOut();
             OrderBox();
+        }
+
+        // Redesign hooks: water care (Water/), breeder gear (BreederGear/) and plants (Plants/).
+        partial void BotWaterCare(StoreTank t, ref bool handled);
+        partial void BotGear();
+        partial void BotPlants();
+
+        // ---------------------------------------------------------------- progression
+
+        /// <summary>A big purchase the player can work towards: when everything but the money was there, and when it was bought (-1 not yet).</summary>
+        public class Goal
+        {
+            public string name;
+            public int price, available = -1, bought = -1;
+        }
+
+        /// <summary>Every big purchase the bot could make so far, by name.</summary>
+        public readonly Dictionary<string, Goal> Goals = new Dictionary<string, Goal>();
+        /// <summary>The goal it's saving for (the cheapest open one), or null.</summary>
+        Goal saving;
+
+        /// <summary>Notes that a big purchase is open to the player (all but the money). Returns it.</summary>
+        public Goal Offer(string name, int price)
+        {
+            if (!Goals.TryGetValue(name, out var goal)) Goals[name] = goal = new Goal { name = name, price = price, available = Core.Economy.Day };
+            goal.price = price;
+            return goal;
+        }
+
+        /// <summary>Notes that a big purchase was made.</summary>
+        public void Bought(string name, int price)
+        {
+            var goal = Offer(name, price);
+            if (goal.bought >= 0) return;
+            goal.bought = Core.Economy.Day;
+            if (saving == goal) saving = null;
+            Events.Add($"bought {name}");
+        }
+
+        /// <summary>
+        /// Whether a purchase that isn't care can go ahead without eating into the money saved for
+        /// the current goal: careful players save up for the next big thing first.
+        /// </summary>
+        public bool CanSpendOutsideGoal(int price, string forGoal = null)
+        {
+            if (saving == null || saving.bought >= 0 || saving.name == forGoal) return Economy.Money - price >= style.reserve;
+            return Economy.Money - price >= style.reserve + saving.price;
+        }
+
+        /// <summary>
+        /// The big unlocks: the next room (once the level and stars are there) and bigger tank sizes
+        /// (once the level and the aquarium's quality are). Each one open is a goal; the bot saves for
+        /// the cheapest and buys it once it has the money and its reserve.
+        /// </summary>
+        void Progress()
+        {
+            var section = store.NextLockedSection;
+            if (section != null && store.WhyLocked(section) == null)
+            {
+                var goal = Offer($"room: {section.name}", section.Price);
+                if (Economy.Money >= section.Price + style.reserve && store.TryUnlock(section)) Bought(goal.name, section.Price);
+            }
+            foreach (var t in new List<StoreTank>(OwnTanks()))
+            {
+                int next = t.Tank.SizeIndex + 1;
+                var info = StoreLayout.SizeInfo(t.Tank, next);
+                if (info == null) continue;
+                string why = StoreLayout.WhyCantUpgrade(t, next);
+                if (why != null && why != StoreLayout.NoMoney) continue;
+                int price = Perks.Upgrade(info.upgradePrice);
+                var goal = Offer($"{info.name} size: {t.Title}", price);
+                if (Economy.Money >= price + style.reserve && store.TryUpgradeTank(t, next)) Bought(goal.name, price);
+            }
+            saving = null;
+            foreach (var goal in Goals.Values)
+                if (goal.bought < 0 && (saving == null || goal.price < saving.price)) saving = goal;
         }
 
         public void Evening()
@@ -223,7 +305,11 @@ namespace FishBreeder.Sim
                     continue;
                 }
                 if (!tank.FedSinceTimeStep && Does()) PlayerActions.Feed(t, PickFood(t));
-                if (tank.InBloom) { if (Does()) PlayerActions.DeepClean(t); }
+                // With the nitrogen cycle (Water/) water changes and tests replace wiping for water.
+                bool waterDone = false;
+                BotWaterCare(t, ref waterDone);
+                if (waterDone) { }
+                else if (tank.InBloom) { if (Does()) PlayerActions.DeepClean(t); }
                 else
                 {
                     // Wipe while the algae is overgrown or the water is under 85% (the to-do list asks at 75%),
@@ -245,7 +331,7 @@ namespace FishBreeder.Sim
                         else OverwhelmedWithinFilter++;
                     }
                 }
-                if ((tank.HasPests || tank.WaterQuality < 0.55f) && Does()) PlayerActions.TreatWater(t);
+                if ((tank.HasPests || (!waterDone && tank.WaterQuality < 0.55f)) && Does()) PlayerActions.TreatWater(t);
                 foreach (var kind in Equipment.Kinds)
                 {
                     var item = tank.GetEquipment(kind);
@@ -332,7 +418,7 @@ namespace FishBreeder.Sim
                 int price = Perks.Supplier(info.price);
                 // A missing piece is care: only the cheapest, and the reserve may go on it.
                 if (missing) { if (Economy.Money >= price && (best < 0 || price < Perks.Supplier(Equipment.Tier(kind, best).price))) best = tier; }
-                else if (tier > installed.tier && Economy.Money - price >= style.reserve) best = Mathf.Max(best, tier);
+                else if (tier > installed.tier && CanSpendOutsideGoal(price)) best = Mathf.Max(best, tier);
             }
             if (best >= 0) PlayerActions.BuyEquipment(t, kind, best);
         }
@@ -484,11 +570,14 @@ namespace FishBreeder.Sim
                 foreach (var slot in store.Slots)
                 {
                     if (slot.tank != null || !slot.IsOpen || slot.wall || slot.Exhibit || slot.holding || !slot.Allows(role)) continue;
-                    if (!store.CanBuyTank(slot, role, out _)) continue;
+                    store.CanBuyTank(slot, role, out var why);
+                    if (why != null && why != StoreLayout.NoMoney) continue;
                     int price = StoreLayout.TankPrice(slot, role);
-                    if (Economy.Money < style.reserve + price * style.tankCushion) return;
+                    string name = $"tank: {StoreTank.RoleName(role)} {store.CountTanks(role) + 1}";
+                    Offer(name, price);
+                    if (Economy.Money < style.reserve + price * style.tankCushion || !CanSpendOutsideGoal(price, name)) return;
                     var bought = store.TryBuyTank(slot, role);
-                    if (bought != null) Events.Add($"bought {StoreTank.RoleName(role)} tank");
+                    if (bought != null) Bought(name, price);
                     return;
                 }
         }

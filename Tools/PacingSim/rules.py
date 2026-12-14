@@ -10,6 +10,9 @@ def enrich(run):
     """Per-day numbers the rules use, worked out from the recorded ones."""
     profit = []
     for d in run["days"]:
+        # The redesign modules record their numbers as a {key, value} list; lift them into the day.
+        for m in d.pop("metrics", None) or []:
+            d[m["key"]] = m["value"]
         d.setdefault("uncommon", 0)
         d.setdefault("rare", 0)
         d["common"] = max(0, d["fish"] - d["uncommon"] - d["rare"])
@@ -21,6 +24,9 @@ def enrich(run):
         tanks = d.get("tanksWithFish", 0)
         for key, count in (("shareClear", "tanksClear"), ("shareHealthy", "tanksHealthy"), ("shareOvergrown", "tanksOvergrown"), ("shareBloom", "blooms")):
             d[key] = round(d.get(count, 0) / tanks, 3) if tanks else 0
+        d["seenAll"] = d.get("seenCommon", 0) + d.get("seenUncommon", 0) + d.get("seenRare", 0)
+        if "nitrogenTanks" in d:
+            d["tanksNotCycled"] = d["nitrogenTanks"] - d.get("tanksCycled", 0)
         d["commonDeaths"] =d["deaths"] - d.get("uncommonDeaths", 0) - d.get("rareDeaths", 0)
         # Running a shop of bred fish: sales against food, care and new eggs.
         d["operating"] = d.get("salesIn", 0) - d.get("foodOut", 0) - d.get("careOut", 0) - d.get("eggsOut", 0)
@@ -59,7 +65,28 @@ def med(values):
     return statistics.median(values) if values else None
 
 
+def goal_waits(run, end_margin):
+    """For each big purchase that opened early enough to judge: days from 'everything but the money' to bought (None = never)."""
+    last = run["days"][-1]["day"] if run["days"] else 0
+    waits = []
+    for g in run.get("goals", []):
+        if g["available"] < 0 or g["available"] > last - end_margin:
+            continue
+        # A goal never bought counts as waiting to the end of the run (flagged as not bought).
+        waits.append((g["bought"] - g["available"], True) if g["bought"] >= 0 else (last - g["available"], False))
+    return waits, last
+
+
+def longest_gap(run, last, start):
+    """Longest stretch of days without a big purchase, from `start` to the end of the run."""
+    days = sorted(g["bought"] for g in run.get("goals", []) if g["bought"] >= start)
+    edges = [start] + days + [last]
+    return max(b - a for a, b in zip(edges, edges[1:]))
+
+
 def check(rule, bots):
+    if rule.get("retired"):
+        return None, "retired: " + rule["retired"]
     who = rule.get("bot", "Cautious")
     runs = [r for b in bots.values() for r in b] if who == "all" else bots.get(who, [])
     if not runs:
@@ -205,5 +232,28 @@ def check(rule, bots):
             return None, "no fish"
         ok = rate >= rule.get("atLeast", 0) and rate <= rule.get("atMost", 10 ** 9)
         return ok, f"{rate:.2f} deaths per 100 fish-days ({fish_days} fish-days)"
+
+    if kind == "progression":
+        # The player can save up for the next big thing (room, bigger tank, more tanks) and buy it:
+        # median wait from 'only the money missing' to bought, share of such goals bought, and the
+        # longest stretch with no big purchase at all.
+        margin = rule.get("endMargin", 15)
+        waits_all, bought_shares, gaps, n_goals = [], [], [], 0
+        for r in runs:
+            if "goals" not in r:
+                continue
+            waits, last = goal_waits(r, margin)
+            n_goals += len(waits)
+            if waits:
+                bought_shares.append(sum(1 for _, got in waits if got) / len(waits))
+            waits_all += [w for w, _ in waits]
+            gaps.append(longest_gap(r, last, rule.get("gapFrom", 11)))
+        if not gaps:
+            return None, "not recorded in this run"
+        if not n_goals:
+            return False, "no big purchase ever came within reach"
+        wait, share, gap = med(waits_all), med(bought_shares), med(gaps)
+        ok = wait <= rule.get("maxWait", 10 ** 6) and share >= rule.get("minBought", 0) and gap <= rule.get("maxGap", 10 ** 6)
+        return ok, f"median wait {wait:g} days, {share:.0%} bought, longest stretch with no big buy {gap:g} days ({n_goals} goals)"
 
     return None, f"unknown kind {kind}"

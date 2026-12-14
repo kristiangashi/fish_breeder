@@ -27,6 +27,15 @@ CHARTS = [
     ("shareHealthy", "Tanks Healthy green (share of tanks with fish)", ""),
     ("shareOvergrown", "Tanks Overgrown (share)", ""),
     ("shareBloom", "Tanks in an algal bloom (share)", ""),
+    # Water redesign and progression (shown only when the run recorded them).
+    ("bigBuys", "Big purchases made (rooms, tank sizes, tanks)", ""),
+    ("tanksCycled", "Tanks fully cycled", ""),
+    ("maxAmmonia", "Worst tank's ammonia (ppm)", ""),
+    ("maxNitrite", "Worst tank's nitrite (ppm)", ""),
+    ("nitrate", "Average nitrate (ppm)", ""),
+    ("waterChanges", "Water changes (running total)", ""),
+    ("fryLost", "Fry lost (running total)", ""),
+    ("plants", "Living plants", ""),
 ]
 
 STAGES = [("tanksClear", "Clear"), ("tanksHealthy", "Healthy green"), ("tanksOvergrown", "Overgrown"), ("blooms", "Algal bloom")]
@@ -84,7 +93,7 @@ def series(runs, metric):
     length = max(len(r["days"]) for r in runs)
     out = []
     for i in range(length):
-        values = [r["days"][i][metric] for r in runs if i < len(r["days"])]
+        values = [r["days"][i].get(metric, 0) for r in runs if i < len(r["days"])]
         day = next(r["days"][i]["day"] for r in runs if i < len(r["days"]))
         out.append((day, quantile(values, 0.25), quantile(values, 0.5), quantile(values, 0.75)))
     return out
@@ -146,7 +155,8 @@ def main():
     days = max(len(r["days"]) for r in runs)
 
     legend = "".join(f'<span class="key"><i style="background:{colors[b]}"></i>{html.escape(b)} ({len(bots[b])} runs)</span>' for b in order)
-    charts = "".join(chart(t, u, {b: series(bots[b], m) for b in order}, colors) for m, t, u in CHARTS)
+    recorded = lambda m: any(m in r["days"][-1] for r in runs)
+    charts = "".join(chart(t, u, {b: series(bots[b], m) for b in order}, colors) for m, t, u in CHARTS if recorded(m))
 
     # Milestones: median first day per bot, how many runs got there, and the target.
     head = "".join(f"<th>{html.escape(b)}</th>" for b in order)
@@ -170,6 +180,8 @@ def main():
     # Kristian's rules, pass or fail.
     rule_rows = []
     for rule in spec.get("rules", []):
+        if rule.get("retired"):
+            continue
         ok, text = rulebook.check(rule, bots)
         cls, mark = ("ok", "Pass") if ok else ("none", "n/a") if ok is None else ("late", "Fail")
         rule_rows.append(f'<tr><td>{rule["rule"]}</td><th style="white-space:normal">{html.escape(rule["label"])}</th><td>{html.escape(rule.get("bot", "Cautious"))}</td><td class="{cls}">{mark}</td><td style="white-space:normal">{html.escape(text)}</td></tr>')
@@ -196,6 +208,26 @@ def main():
         stages_html = ('<h2>Algae stages: share of tank-days</h2><p class="sub">Tanks with fish, counted each morning before any cleaning (what the fish lived in overnight). Healthy green is good for fish; Overgrown and blooms hurt them.</p>'
                        '<div class="table"><table><thead><tr><th>Bot</th><th>Days</th>' + "".join(f"<th>{n}</th>" for _, n in STAGES) + "</tr></thead>"
                        f'<tbody>{"".join(stage_rows)}</tbody></table></div>')
+
+    # Progression: each big purchase, when only the money was missing and when it was bought (median over runs).
+    goal_rows = []
+    for b in order:
+        seen = {}
+        for r in bots[b]:
+            for g in r.get("goals", []):
+                seen.setdefault(g["name"], []).append(g)
+        for name, gs in sorted(seen.items(), key=lambda kv: statistics.median(g["available"] for g in kv[1])):
+            bought = [g["bought"] for g in gs if g["bought"] >= 0]
+            waits = [g["bought"] - g["available"] for g in gs if g["bought"] >= 0]
+            avail = statistics.median(g["available"] for g in gs)
+            buy = f"day {statistics.median(bought):g}" if bought else "never"
+            wait = f"{statistics.median(waits):g} days" if waits else "-"
+            goal_rows.append(f'<tr><th>{html.escape(b)}</th><td>{html.escape(name)}</td><td>${statistics.median(g["price"] for g in gs):,.0f}</td><td>day {avail:g}</td><td>{buy}</td><td>{wait}</td><td>{len(bought)}/{len(bots[b])} runs</td></tr>')
+    goals_html = ""
+    if goal_rows:
+        goals_html = ('<h2>Progression: big purchases</h2><p class="sub">"In reach" is the first day everything but the money was there (level, stars, room). The wait is how long the bot took to save up and buy it.</p>'
+                      '<div class="table"><table><thead><tr><th>Bot</th><th>Purchase</th><th>Price</th><th>In reach</th><th>Bought</th><th>Wait</th><th>Got it</th></tr></thead>'
+                      f'<tbody>{"".join(goal_rows)}</tbody></table></div>')
 
     # Trouble: rescues, errors, money at the end.
     trouble = []
@@ -247,6 +279,7 @@ td.ok {{ color:var(--ok); font-weight:600; }} td.late {{ color:var(--late); font
 <h2>Milestones: median first day</h2>
 <p class="sub">Targets are for the Cautious bot: <span style="color:var(--ok)">on target</span>, <span style="color:var(--early)">early</span>, <span style="color:var(--late)">late</span>. "Not reached" means no run got there in {days} days.</p>
 <div class="table"><table><thead><tr><th>Milestone</th><th>Target</th>{head}</tr></thead><tbody>{''.join(rows)}</tbody></table></div>
+{goals_html}
 {stages_html}
 <h2>Curves</h2>
 <div class="legend">{legend}</div>

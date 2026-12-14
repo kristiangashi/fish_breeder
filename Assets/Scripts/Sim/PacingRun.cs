@@ -19,7 +19,7 @@ namespace FishBreeder.Sim
     /// shoppers), writes one JSON line per run with a row per day, deletes the slot, and quits
     /// when all runs are done.
     /// </summary>
-    public class PacingRun : MonoBehaviour
+    public partial class PacingRun : MonoBehaviour
     {
         [Serializable]
         public class DayRow
@@ -50,6 +50,18 @@ namespace FishBreeder.Sim
             public int blooms;
             /// <summary>Yesterday's money in from sales and out by kind (care = medicine + water treatment).</summary>
             public int salesIn, foodOut, careOut, eggsOut, gearOut, net;
+            /// <summary>Big purchases (rooms, tank sizes, tanks, breeder gear) made so far, and open but not bought yet.</summary>
+            public int bigBuys, bigOpen;
+            /// <summary>Numbers from the redesign modules (water, gear, plants), by name: running totals and the day's readings.</summary>
+            public List<KeyFloat> metrics = new List<KeyFloat>();
+        }
+
+        /// <summary>One big purchase in a run: the day it was open to the player (all but the money) and the day it was bought (-1 never).</summary>
+        [Serializable]
+        public class GoalRow
+        {
+            public string name;
+            public int price, available, bought;
         }
 
         [Serializable]
@@ -64,6 +76,7 @@ namespace FishBreeder.Sim
             /// <summary>Money in and out over the whole run by kind, "Sales: +1234; Food: -300; ...".</summary>
             public string books;
             public List<DayRow> days = new List<DayRow>();
+            public List<GoalRow> goals = new List<GoalRow>();
         }
 
         string outFolder;
@@ -159,6 +172,8 @@ namespace FishBreeder.Sim
             var bot = new PacingBot(style, store, seed);
             var recorder = new Recorder(bot, store, shopDay, result);
             for (int d = 0; d < days; d++) DevFastForward.Run(shopDay, recorder, 1);
+            foreach (var goal in bot.Goals.Values)
+                result.goals.Add(new GoalRow { name = goal.name, price = goal.price, available = goal.available, bought = goal.bought });
             var causes = new List<string>();
             foreach (var pair in bot.DeathCauses) causes.Add($"{pair.Key}: {pair.Value}");
             result.deathCauses = string.Join("; ", causes);
@@ -174,6 +189,12 @@ namespace FishBreeder.Sim
             }
             result.books = string.Join("; ", lines);
         }
+
+        // Redesign hooks: each module adds its own readings to the day's row.
+        static partial void SampleWater(StoreLayout store, PacingBot bot, Dictionary<string, float> metrics);
+        static partial void SampleRoles(StoreLayout store, PacingBot bot, Dictionary<string, float> metrics);
+        static partial void SampleGear(StoreLayout store, PacingBot bot, Dictionary<string, float> metrics);
+        static partial void SamplePlants(StoreLayout store, PacingBot bot, Dictionary<string, float> metrics);
 
         /// <summary>Wraps the bot: notes the shop's numbers each morning and the day's sales each evening.</summary>
         class Recorder : IDayBot
@@ -323,6 +344,18 @@ namespace FishBreeder.Sim
                     row.minWater = withFish == 1 ? t.Tank.WaterHealth : Mathf.Min(row.minWater, t.Tank.WaterHealth);
                 }
                 if (withFish > 0) row.water /= withFish;
+                foreach (var goal in bot.Goals.Values) { if (goal.bought >= 0) row.bigBuys++; else row.bigOpen++; }
+                var metrics = new Dictionary<string, float>();
+                SampleWater(store, bot, metrics);
+                SampleRoles(store, bot, metrics);
+                SampleGear(store, bot, metrics);
+                SamplePlants(store, bot, metrics);
+                foreach (var pair in bot.Counters) metrics[pair.Key] = pair.Value;
+                int fryLost = 0;
+                foreach (var pair in bot.DeathCauses)
+                    if (pair.Key.Contains("weak start") || pair.Key.Contains("eaten by tank mates")) fryLost += pair.Value;
+                metrics["fryLost"] = fryLost;
+                foreach (var pair in metrics) row.metrics.Add(new KeyFloat { key = pair.Key, value = pair.Value });
                 var books = Finance.Recent(2);
                 if (books.Count > 1)
                 {

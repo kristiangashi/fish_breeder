@@ -1,5 +1,5 @@
 {
-  "_about": "Pacing targets. 'rules' are Kristian's pacing rules (2026-11-12, revised the same day; rule 6 = prices grow with rarity) as pass/fail checks, judged on the Cautious bot unless 'bot' says otherwise ('all' = every bot). 'targets' are milestone day ranges for the Cautious bot's median run (early / on target / late). The first opening is day 11 (shop.setupDays 10).",
+  "_about": "Pacing targets. 'rules' are Kristian's pacing rules (2026-11-12, revised the same day; rule 6 = prices grow with rarity) as pass/fail checks, judged on the Cautious bot unless 'bot' says otherwise ('all' = every bot). 'targets' are milestone day ranges for the Cautious bot's median run (early / on target / late). The first opening is day 11 (shop.setupDays 10). Rule 4's wipe checks were retired by the 2026-12-14 water redesign (nitrogen cycle); rule 7 = fry losses, rule 8 = the player can save up for and buy the next big feature (progression).",
   "rules": [
     {
       "rule": 1,
@@ -125,7 +125,8 @@
       "atLeast": 1.5,
       "atMost": 2.5,
       "percent": false,
-      "label": "Water chores early: about 1.5-2.5 wipes per tank per closed session, days 3-15"
+      "label": "Water chores early: about 1.5-2.5 wipes per tank per closed session, days 3-15",
+      "retired": "the 2026-12-14 water redesign replaced wipes-for-water with ammonia/nitrite/nitrate and water changes (see the water rules below)"
     },
     {
       "rule": 4,
@@ -138,7 +139,8 @@
         30
       ],
       "atMost": 0.25,
-      "label": "Filters take over: by days 20-30, under a quarter of tank sessions need a wipe for water (below 75%)"
+      "label": "Filters take over: by days 20-30, under a quarter of tank sessions need a wipe for water (below 75%)",
+      "retired": "the 2026-12-14 water redesign replaced wipes-for-water with ammonia/nitrite/nitrate and water changes (see the water rules below)"
     },
     {
       "rule": 4,
@@ -151,7 +153,7 @@
         120
       ],
       "atLeast": 0.5,
-      "label": "Fish cap: a tank with more fish than its filter handles stays under 75% water after every wipe (half of its sessions or more)"
+      "label": "Fish cap: a tank with more fish than its filter and bacteria handle still has rough water (ammonia or nitrite showing) after the bot's care, in half its sessions or more"
     },
     {
       "rule": 4,
@@ -164,7 +166,7 @@
         120
       ],
       "atMost": 0.1,
-      "label": "Fish cap: within the filter's limit, wipes keep water above 75% (under 10% of sessions fall short)"
+      "label": "Fish cap: within the filter's limit, water changes and tests keep the water fine (under 10% of sessions left rough)"
     },
     {
       "rule": 4,
@@ -178,7 +180,8 @@
       ],
       "atLeast": 2.0,
       "percent": false,
-      "label": "Fish cap: a tank over its filter's limit needs 2+ wipes every session"
+      "label": "Fish cap: a tank over its filter's limit needs 2+ wipes every session",
+      "retired": "the 2026-12-14 water redesign replaced wipes-for-water with ammonia/nitrite/nitrate and water changes (see the water rules below)"
     },
     {
       "rule": 4,
@@ -192,7 +195,8 @@
       ],
       "atMost": 1.0,
       "percent": false,
-      "label": "Within the filter's limit, a tank needs at most 1 wipe a session on average"
+      "label": "Within the filter's limit, a tank needs at most 1 wipe a session on average",
+      "retired": "the 2026-12-14 water redesign replaced wipes-for-water with ammonia/nitrite/nitrate and water changes (see the water rules below)"
     },
     {
       "rule": 5,
@@ -280,6 +284,116 @@
       ],
       "ratio": 4,
       "label": "Profit grows fast with rarer fish and mixes: sales on days 61-120 at least 4x days 11-20"
+    },
+    {
+      "rule": 4,
+      "kind": "ratio",
+      "running": true,
+      "num": "waterChanges",
+      "den": "sessions",
+      "days": [
+        3,
+        15
+      ],
+      "atLeast": 0.5,
+      "atMost": 2.0,
+      "percent": false,
+      "label": "Water is a chore early: about 0.5-2 water changes per tank per closed session while tanks cycle, days 3-15"
+    },
+    {
+      "rule": 4,
+      "kind": "ratio",
+      "num": "tanksCycled",
+      "den": "nitrogenTanks",
+      "days": [
+        3,
+        10
+      ],
+      "atMost": 0.6,
+      "label": "New tanks take time to cycle: under 60% of tank-days fully cycled, days 3-10"
+    },
+    {
+      "rule": 4,
+      "kind": "ratio",
+      "num": "tanksCycled",
+      "den": "nitrogenTanks",
+      "days": [
+        20,
+        30
+      ],
+      "atLeast": 0.8,
+      "label": "A careful player gets tanks cycled: 80%+ of tank-days cycled by days 20-30"
+    },
+    {
+      "rule": 4,
+      "kind": "ratio",
+      "num": "tanksStressedWater",
+      "den": "nitrogenTanks",
+      "days": [
+        20,
+        60
+      ],
+      "atMost": 0.1,
+      "label": "Once cycled, water seldom hurts fish for a careful player: under 10% of tank-days with ammonia, nitrite or nitrate over a fish's limit, days 20-60"
+    },
+    {
+      "rule": 4,
+      "kind": "ratio",
+      "running": true,
+      "num": "waterChanges",
+      "den": "sessions",
+      "days": [
+        30,
+        120
+      ],
+      "atMost": 1.0,
+      "percent": false,
+      "label": "Water changes ease off once cycled: at most 1 per tank per session on average, days 30-120 (more for Rares is fine)"
+    },
+    {
+      "rule": 7,
+      "kind": "ratio",
+      "running": true,
+      "num": "fryLost",
+      "den": "seenAll",
+      "days": [
+        11,
+        120
+      ],
+      "atLeast": 0.1,
+      "atMost": 0.5,
+      "label": "Fry are fragile: 10-50% of all fish born or bought are lost as fry (weak start or eaten), days 11-120"
+    },
+    {
+      "rule": 7,
+      "kind": "ratio",
+      "running": true,
+      "num": "fryLost",
+      "den": "seenAll",
+      "days": [
+        11,
+        120
+      ],
+      "atMost": 0.3,
+      "bot": "Breeder",
+      "label": "Breeder gear and care save fry: the Breeder bot loses under 30%"
+    },
+    {
+      "rule": 8,
+      "kind": "progression",
+      "maxWait": 7,
+      "minBought": 0.7,
+      "maxGap": 20,
+      "label": "Players can progress: once only the money is missing for the next big thing (room, bigger tank, another tank), a careful player saves it up in a week or less (median), buys 70%+ of them, and never goes 20+ days without a big buy"
+    },
+    {
+      "rule": 8,
+      "kind": "progression",
+      "bot": "all",
+      "maxWait": 12,
+      "minBought": 0.5,
+      "maxGap": 30,
+      "label": "Every play style progresses: median save-up wait 12 days or less, half or more of big goals bought, no 30+ day stretch without a big buy"
     }
   ],
   "targets": [

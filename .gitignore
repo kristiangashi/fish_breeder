@@ -39,3 +39,4 @@ MeshyRaw/
 # UI Builder previews saved with F6 while playing
 /Assets/UI Previews/
 /Assets/UI Previews.meta
+__pycache__/

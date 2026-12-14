@@ -1376,6 +1376,7 @@ function simDefaultTank() {
     filter: -1, heater: -1, bubbler: -1, heaterTemp: 0,
     feedings: 1, food: 0, wipes: 2, deepClean: true,
     removeDead: true, treatSick: true, treatWater: true, repair: true, breeding: true, sellAbove: 0,
+    waterChanges: 1, testWater: true, bigChanges: false, bottledBacteria: true, cycled: false, livePlants: 0, trimPlants: true, gear: "",
     fish: [{ species: first, count: 5, stage: 2 }],
   };
 }
@@ -1388,6 +1389,9 @@ function simSetupData() {
   if (!simSetup) {
     try { simSetup = JSON.parse(localStorage.getItem(SIM_KEY) || "null"); } catch { simSetup = null; }
     if (!simSetup || !Array.isArray(simSetup.tanks)) simSetup = simDefaults();
+    // Setups saved before the water redesign: give their tanks the new settings' defaults.
+    const blank = simDefaultTank();
+    for (const t of simSetup.tanks) for (const [k, v] of Object.entries(blank)) if (!(k in t)) t[k] = v;
   }
   return simSetup;
 }
@@ -1434,14 +1438,23 @@ function simulate(setup, B, seed) {
   const foodInfo = (type) => foods.find((f) => f.type === type) || { type, name: ENUMS.type[type], price: 0, feedings: 1, nutrition: 0.35, contamination: 1, spoilChance: 0 };
   const diseases = (B.diseases || []).filter((d) => d);
   const alg = B.algae;
+  // The 2026-12 water redesign (Assets/Scripts/Water, Roles, BreedingOdds, BreederGear, Plants): each part only
+  // runs when its balance section is there and enabled, like the game's modules.
+  const on = (sec) => (sec && sec.enabled !== false ? sec : null);
+  const N = on(B.nitrogen), R = on(B.tankRoles), O = on(B.breedingOdds), G = on(B.breederGear), P = on(B.livingPlants);
+  const csRole = (jsRole) => [1, 2, 0, 3][jsRole] ?? 1; // console roles: For sale, Display, Breeder, Quarantine; game TankRole: Breeder 0, ForSale 1, Display 2, Quarantine 3
+  const roleRow = (list, t) => (list || []).find((r) => r.role === csRole(t.cfg.role)) || null;
   const every = alg.extraCleanEveryFishkeepingLevels;
   const wipesPerSession = Math.max(0, alg.cleansPerSession + (every > 0 ? Math.floor((setup.level - 1) / every) : 0));
 
   const out = {
     alive: [], money: [], sick: [], tankAlive: setup.tanks.map(() => []), tankWater: setup.tanks.map(() => []),
     born: 0, died: 0, eaten: 0, causes: {}, fellIll: 0, cured: 0, recovered: 0, overdoses: 0, doses: 0,
-    cost: { fish: 0, tanks: 0, equipment: 0, food: 0, medicine: 0, conditioner: 0, repairs: 0 },
-    income: { sales: 0, allowance: 0 }, sold: 0, brokeDay: null, bailouts: 0, missedFeedings: 0, breakdowns: 0,
+    cost: { fish: 0, tanks: 0, equipment: 0, food: 0, medicine: 0, conditioner: 0, repairs: 0, water: 0, gear: 0, plants: 0 },
+    income: { sales: 0, allowance: 0, cuttings: 0 }, sold: 0, brokeDay: null, bailouts: 0, missedFeedings: 0, breakdowns: 0,
+    fryLost: 0, eggsLost: 0, waterChanges: 0, tests: 0, bottles: 0, shocked: 0, cuttings: 0, plantsLost: 0,
+    tankAmmonia: setup.tanks.map(() => []), tankNitrite: setup.tanks.map(() => []), tankNitrate: setup.tanks.map(() => []),
+    cycledDay: setup.tanks.map(() => null), stressedTankDays: 0, tankDays: 0,
     speciesStats: {}, start: 0, diary: [],
   };
   const diary = (day, text) => { if (out.diary.length < 400) out.diary.push(`Day ${day}: ${text}`); };
@@ -1490,6 +1503,125 @@ function simulate(setup, B, seed) {
     return Math.max(1, Math.round(f.s.baseValue * st * lerp(0.4, 1, f.health) * clamp01(1 - f.damage * med.damageValue)));
   };
 
+  // ---- the nitrogen cycle (Water/TankNitrogen.cs), tank roles, breeder gear and living plants
+
+  function dilution(t) { return Math.max(0.25, algaeSizeScale(B, t.size)); }
+  function filterFish(t) { return t.filter && !t.filter.broken ? Math.max(0, t.filter.info.fishCapacity || 0) : 0; }
+  function hasGear(t, effectName) {
+    if (!G || t.cfg.role !== 2) return null;
+    const effect = ["IntakeGuard", "SpongeFilter", "SpawningMop", "BreedingBox", "Hatchery", "DripChanger"].indexOf(effectName);
+    for (const id of t.gear) { const item = (G.items || []).find((x) => x.id === id); if (item && item.effect === effect) return item; }
+    return null;
+  }
+  function changesPerSession(t) {
+    const row = R ? roleRow(R.roles, t) : null;
+    return Math.max(0, N.waterChangesPerSession + (row ? row.extraWaterChanges : 0));
+  }
+  function plantMass(t) { return P ? t.plants.reduce((n, p) => n + Math.min(p.growth, 1.2) * p.vitality, 0) : 0; }
+  function bacteriaRoom(t) {
+    const row = R ? roleRow(R.roles, t) : null;
+    let room = N.surfaceRoom * (row ? row.surfaceRoom : 1) * dilution(t) + filterFish(t) * N.filterRoomShare;
+    const sponge = hasGear(t, "SpongeFilter");
+    if (sponge) room += Math.max(0, sponge.amount);
+    if (P) room += plantMass(t) * P.bacteriaRoom;
+    return Math.max(N.bacteriaFloor, room);
+  }
+  function wasteLoad(t) {
+    const loads = [alg.tinyFishLoad, alg.smallFishLoad, alg.mediumFishLoad, alg.largeFishLoad];
+    return t.residents.reduce((n, f) => n + (f.s.eatsAlgae ? 1 : loads[f.s.sizeGroup || 0] ?? 1) * (f.growth < 0.4 ? 0.33 : 1), 0);
+  }
+  function bacteriaNeeded(t) {
+    const perStep = wasteLoad(t) * N.ammoniaPerFish + (t.residents.length ? N.ammoniaPerFeeding : 0);
+    return perStep / (N.ammoniaPerFish * Math.max(0.1, N.conversionHeadroom));
+  }
+  function isCycled(t) { const need = Math.max(bacteriaNeeded(t), 3); return t.aB >= need * 0.95 && t.nB >= need * 0.95; }
+  function settleCycled(t) { t.aB = t.nB = Math.max(bacteriaNeeded(t), 3) * 1.2; t.amm = t.nit = 0; t.nitra = 10; t.wq = nitrogenQuality(t); }
+  function nitrogenQuality(t) { return clamp01(1 - t.amm * N.qualityPerAmmonia - t.nit * N.qualityPerNitrite - Math.max(0, t.nitra - N.freeNitrate) * N.qualityPerNitrate); }
+  function tolerance(rarity) { const list = N.tolerances || []; return list.find((x) => x.rarity === rarity) || list[list.length - 1] || { ammonia: 1, nitrite: 1, nitrate: 50 }; }
+  function nitrogenStress(s, t) {
+    const tol = tolerance(s.rarity || 0), over = (v, lim) => (lim <= 0 ? 0 : Math.max(0, v / lim - 1));
+    return clamp01(over(t.amm, tol.ammonia) * N.ammoniaStress + over(t.nit, tol.nitrite) * N.nitriteStress + over(t.nitra, tol.nitrate) * N.nitrateStress);
+  }
+  function dilute(t, share) { const keep = 1 - clamp01(share); t.amm *= keep; t.nit *= keep; t.nitra *= keep; t.pending *= keep; t.wq = nitrogenQuality(t); }
+  function colony(c, food, room, growth, starving) {
+    if (food > c) c += Math.min(food - c, Math.max(N.bacteriaFloor, c) * growth);
+    else if (c > food * N.bacteriaMargin) c -= (c - food * N.bacteriaMargin) * starving;
+    return Math.min(Math.max(N.bacteriaFloor, room), Math.max(N.bacteriaFloor, c));
+  }
+  function growPlants(t) {
+    const d = dilution(t), bloom = t.stage === 3;
+    for (const p of [...t.plants]) {
+      const k = p.kind;
+      const food = clamp01(t.nitra / Math.max(0.1, k.nitrateNeed));
+      t.nitra -= Math.min(t.nitra, k.nitrateUptake * Math.min(p.growth, 1.2) * p.vitality / d);
+      if (food < 0.5) p.vitality -= P.starvedLoss * Math.max(0, k.fussiness) * (1 - food * 2); else p.vitality += P.healthGain;
+      if (bloom) p.vitality -= P.bloomLoss;
+      p.vitality = clamp01(p.vitality);
+      if (p.vitality <= 0) { t.plants.splice(t.plants.indexOf(p), 1); t.pending += P.deadPlantAmmonia / d; out.plantsLost++; continue; }
+      if (p.vitality < P.meltingBelow) { p.growth -= P.meltShrink; t.pending += P.meltAmmonia / d; }
+      else p.growth = Math.min(P.mostGrowth, p.growth + k.growthPerStep * p.vitality * food);
+    }
+  }
+  function runCycle(t) {
+    const d = dilution(t);
+    t.amm += (wasteLoad(t) * N.ammoniaPerFish + t.feedings * N.ammoniaPerFeeding + t.corpses * N.ammoniaPerCorpse) / d + t.pending;
+    t.pending = 0;
+    const drip = hasGear(t, "DripChanger");
+    if (drip) dilute(t, drip.amount);
+    const room = bacteriaRoom(t), perUnit = N.ammoniaPerFish * Math.max(0.1, N.conversionHeadroom) / d;
+    const row = R ? roleRow(R.roles, t) : null;
+    const starving = N.bacteriaStarving * (row ? row.starving : 1);
+    t.aB = colony(t.aB, t.amm / perUnit, room, N.ammoniaBacteriaGrowth, starving);
+    const toNitrite = Math.min(t.amm, t.aB * perUnit);
+    t.amm -= toNitrite; t.nit += toNitrite;
+    t.nB = colony(t.nB, t.nit / perUnit, room, N.nitriteBacteriaGrowth, starving);
+    const toNitrate = Math.min(t.nit, t.nB * perUnit);
+    t.nit -= toNitrate; t.nitra += toNitrate * N.nitratePerNitrite;
+    if (P) growPlants(t);
+    if (t.stage > 0) t.nitra -= N.algaeNitrateUptake * t.stage;
+    t.amm = Math.max(0, t.amm); t.nit = Math.max(0, t.nit); t.nitra = Math.max(0, t.nitra);
+    t.wq = nitrogenQuality(t);
+    t.tested = false;
+    t.changesLeft = changesPerSession(t);
+    t.sinceChange++;
+  }
+  function waterChange(t, big) {
+    if (t.changesLeft <= 0) return false;
+    const price = Math.max(0, Math.round(N.waterChangePrice * Math.max(1, algaeSizeScale(B, t.size))));
+    if (!spend(price, "a water change", "water")) return false;
+    t.changesLeft--; t.sinceChange = 0; out.waterChanges++;
+    dilute(t, big ? N.bigChange : N.smallChange);
+    if (big) for (const f of t.residents) if ((f.s.rarity || 0) >= N.shockFrom && chance(N.bigChangeShockChance)) { f.injury = clamp01(f.injury + N.bigChangeShock); out.shocked++; }
+    return true;
+  }
+  // Like the pacing bots: test when it pays (fussy fish or fry), change water on what the test shows, or every few steps untested.
+  function waterCare(t) {
+    if (!t.residents.length) return;
+    const cfg = t.cfg;
+    if (cfg.bottledBacteria && !isCycled(t) && !t.bottled && spend(N.bottledBacteriaPrice, "bottled bacteria", "water")) {
+      const room = bacteriaRoom(t);
+      t.aB = Math.min(room, t.aB + N.bottledBacteria); t.nB = Math.min(room, t.nB + N.bottledBacteria);
+      t.bottled = true; out.bottles++;
+    }
+    const fry = t.residents.some((f) => f.growth < 0.4);
+    const worst = t.residents.reduce((r, f) => Math.max(r, f.s.rarity || 0), 0);
+    if (cfg.testWater && !t.tested && spend(N.testPrice, "a water test", "water")) { t.tested = true; out.tests++; }
+    let want = 0;
+    if (t.tested) {
+      const tol = tolerance(worst), k = fry ? 0.25 : 0.5;
+      const share = Math.max(t.amm / tol.ammonia, t.nit / tol.nitrite) / k, nShare = t.nitra / (tol.nitrate * 0.6);
+      want = share >= 4 || nShare >= 2 ? 3 : share >= 2 ? 2 : share >= 1 || nShare >= 1 ? 1 : 0;
+    } else want = cfg.waterChanges;
+    for (let i = 0; i < want; i++) if (!waterChange(t, cfg.bigChanges || (t.tested && i === 0 && want >= 3))) break;
+    if (P && cfg.trimPlants) for (const p of t.plants) if (p.growth >= 1) {
+      // Cuttings go back to the supplier here (the simulator has no shoppers).
+      const n = p.growth >= P.secondCuttingFrom ? 2 : 1, shop = (B.supplier.decorations || []).find((d) => d.plant);
+      p.growth = Math.min(p.growth, P.trimTo); out.cuttings += n;
+      const paid = n * Math.max(1, Math.round((shop ? shop.price : 20) * P.supplierBuyBack));
+      money += paid; out.income.cuttings += paid;
+    }
+  }
+
   // ---- tanks
 
   const tanks = setup.tanks.map((cfg, index) => {
@@ -1502,7 +1634,17 @@ function simulate(setup, B, seed) {
       wq: 1, stage: 0, stageAtStep: 0, feedings: 0, feedingsBefore: 0, wafers: 0, wafersBefore: 0, temp: rules.roomTemperature, ph: cfg.salt ? 8.1 : rules.startingPh, salinity: cfg.salt ? 35 : 0, pests: false,
       filter: eq(sup.filters, cfg.filter, 0), heater: eq(sup.heaters, cfg.heater, 1), bubbler: eq(sup.bubblers, cfg.bubbler, 2),
       residents: [], corpses: 0, clutches: [], wipesLeft: wipesPerSession, decor: Math.max(0, Math.min(cfg.decorations, size.decorationSlots || 99)),
+      amm: 0, nit: 0, nitra: 0, aB: 0, nB: 0, pending: 0, changesLeft: 0, sinceChange: 0, tested: false,
+      plants: [], gear: new Set(String(cfg.gear || "").split(/[ ,]+/).filter(Boolean)),
     };
+    if (N) {
+      t.aB = t.nB = Math.max(N.bacteriaFloor, N.startingBacteria);
+      t.changesLeft = changesPerSession(t);
+    }
+    if (P) {
+      const kind = (P.plants || []).find((k) => k.id === "Default") || (P.plants || [])[0] || { nitrateNeed: 3, growthPerStep: 0.025, nitrateUptake: 1, fussiness: 1 };
+      for (let i = 0; i < Math.max(0, cfg.livePlants || 0); i++) t.plants.push({ kind, growth: P.startGrowth, vitality: 1 });
+    }
     for (const row of cfg.fish) {
       if (!species.has(row.species)) continue;
       for (let i = 0; i < row.count; i++) {
@@ -1520,11 +1662,17 @@ function simulate(setup, B, seed) {
       for (const item of [t.filter, t.heater, t.bubbler]) if (item) out.cost.equipment += item.info.price || 0;
       out.cost.equipment += 0;
       for (const f of t.residents) out.cost.fish += f.s.fryPrice || 0;
+      if (G) for (const id of t.gear) { const item = (G.items || []).find((x) => x.id === id); if (item) out.cost.gear += item.price || 0; }
+      if (P && t.plants.length) {
+        const shop = (B.supplier.decorations || []).filter((d) => d.plant).filter((d) => d.price > 0).sort((a, b) => a.price - b.price)[0];
+        out.cost.plants += t.plants.length * (shop ? shop.price : 20);
+      }
     }
+    if (N && cfg.cycled) settleCycled(t);
     return t;
   });
   if (setup.payUpfront) {
-    const upfront = out.cost.tanks + out.cost.equipment + out.cost.fish;
+    const upfront = out.cost.tanks + out.cost.equipment + out.cost.fish + out.cost.gear + out.cost.plants;
     money -= upfront;
     if (money < 0) { out.brokeDay = 0; diary(0, `the starting setup ($${upfront}) costs more than the budget`); }
   }
@@ -1558,8 +1706,12 @@ function simulate(setup, B, seed) {
     const temp = outsideBy(t.temp, s.tempMin, s.tempMax) * hb.tempPenaltyPerDegree;
     const ph = outsideBy(t.ph, s.phMin, s.phMax) * hb.phPenaltyPerUnit;
     const salt = outsideBy(t.salinity, s.salinityMin, s.salinityMax) * hb.saltPenaltyPerPpt;
-    return clamp01(temp + ph + salt + (1 - t.wq) * 0.5 + (1 - oxygen(t)) * 0.4);
+    const dirt = N ? nitrogenStress(s, t) : (1 - t.wq) * 0.5;
+    return clamp01(temp + ph + salt + dirt + (1 - oxygen(t)) * 0.4);
   };
+
+  const saved = O ? clamp01(Math.min(O.mostSaved, O.savedPerFishkeepingLevel * (setup.level - 1))) : 0;
+  const fryWaterStress = (s, t) => (!s || !O ? 0 : clamp01(envMismatch(s, t) * Math.max(0, O.fryFragility) + (1 - t.wq) * Math.max(0, O.fryDirtStress)));
 
   const comfort = (f, t) => {
     let c = 0.75, liked = 0, sameKind = 0;
@@ -1755,7 +1907,8 @@ function simulate(setup, B, seed) {
       }
       hungry = hungry.filter((f) => f.hunger > 0.25);
     }
-    t.wq = clamp01(t.wq - pellets * rules.waterQualityLossPerRottenPellet);
+    if (N) t.pending += pellets * rules.waterQualityLossPerRottenPellet * N.ammoniaPerRotQuality / dilution(t);
+    else t.wq = clamp01(t.wq - pellets * rules.waterQualityLossPerRottenPellet);
   };
 
   // A breakdown picks one of that equipment's faults by weight; the repair costs the model's repair cost × the fault's cost, give or take the spread.
@@ -1784,7 +1937,8 @@ function simulate(setup, B, seed) {
       if (spend(sup.waterTreatmentPrice || 5, "water conditioner", "conditioner")) {
         t.ph = cfg.salt ? 8.1 : 7.0;
         t.pests = false;
-        t.wq = clamp01(t.wq + 0.1);
+        if (N) { const keep = 1 - clamp01(N.conditionerDetox); t.amm *= keep; t.nit *= keep; t.wq = nitrogenQuality(t); }
+        else t.wq = clamp01(t.wq + 0.1);
       }
     }
     if (cfg.treatSick) {
@@ -1797,7 +1951,11 @@ function simulate(setup, B, seed) {
     }
     if (t.stage === 3 && cfg.deepClean) {
       t.stage = 0;
-      t.wq = clamp01(t.wq + alg.deepCleanQualityRestored);
+      if (N) {
+        const keep = 1 - clamp01(N.deepCleanKillsBacteria);
+        t.aB = Math.max(N.bacteriaFloor, t.aB * keep); t.nB = Math.max(N.bacteriaFloor, t.nB * keep);
+        dilute(t, N.deepCleanWaterChange);
+      } else t.wq = clamp01(t.wq + alg.deepCleanQualityRestored);
       const risk = Math.max(alg.deepCleanMinInjuryChance, alg.deepCleanInjuryChance - alg.deepCleanInjuryLessPerLevel * (setup.level - 1));
       const injuries = (alg.deepCleanInjuries || []).filter((x) => x.weight > 0);
       for (const f of t.residents) if (injuries.length && chance(risk)) f.injury = clamp01(f.injury + pick(injuries).amount);
@@ -1805,8 +1963,9 @@ function simulate(setup, B, seed) {
     for (let i = 0; i < cfg.wipes && t.wipesLeft > 0 && t.stage < 3; i++) {
       t.wipesLeft--;
       t.stage = algaeAfterClean(alg, t.stage);
-      t.wq = clamp01(t.wq + alg.cleanQualityRestored * (1 + (alg.cleanQualityBonusPerFishkeepingLevel || 0) * (setup.level - 1)));
+      if (!N) t.wq = clamp01(t.wq + alg.cleanQualityRestored * (1 + (alg.cleanQualityBonusPerFishkeepingLevel || 0) * (setup.level - 1)));
     }
+    if (N) waterCare(t);
     for (let i = 0; i < cfg.feedings; i++) feed(t);
     if (cfg.heaterTemp <= 0) {
       t.heaterSetting = suggestedTemp(t);
@@ -1831,8 +1990,13 @@ function simulate(setup, B, seed) {
   const timeStep = () => {
     for (const t of tanks) {
       for (const c of [...t.clutches]) {
-        const loss = ts.eggLossInFilthyWater * clamp01((0.5 - t.wq) * 2);
-        if (loss > 0) c.genes = c.genes.filter(() => !chance(loss));
+        let loss = ts.eggLossInFilthyWater * clamp01((0.5 - t.wq) * 2);
+        if (O) {
+          loss = Math.max(loss, fryWaterStress(species.get(c.sp), t) * O.eggLossPerStress * (1 - saved));
+          const mop = hasGear(t, "SpawningMop");
+          if (mop) loss *= 1 - clamp01(mop.amount2);
+        }
+        if (loss > 0) { const before = c.genes.length; c.genes = c.genes.filter(() => !chance(loss)); out.eggsLost += before - c.genes.length; }
         if (!c.genes.length) { t.clutches.splice(t.clutches.indexOf(c), 1); continue; }
         if (--c.steps <= 0) {
           t.clutches.splice(t.clutches.indexOf(c), 1);
@@ -1850,7 +2014,8 @@ function simulate(setup, B, seed) {
 
     for (const t of tanks) {
       const waste = t.filter && !t.filter.broken ? t.filter.info.effect : 1;
-      t.wq = clamp01(t.wq - ts.waterQualityLossPerStep * waste - alive(t) * ts.wasteQualityLossPerFish * waste
+      if (N) runCycle(t);
+      else t.wq = clamp01(t.wq - ts.waterQualityLossPerStep * waste - alive(t) * ts.wasteQualityLossPerFish * waste
         - t.corpses * ts.corpseQualityLoss - overLimit(t) * ts.overcrowdedWastePerFish - overFilter(t) * (ts.overFilterQualityLossPerFish || 0));
       // Algae: one stage a time step towards where load over capacity points (Tank.UpdateAlgae); a bloom stays until a deep clean.
       t.stageAtStep = t.stage;
@@ -1859,8 +2024,17 @@ function simulate(setup, B, seed) {
       const grazers = t.residents.filter((f) => f.s.eatsAlgae).length;
       const filt = t.filter && !t.filter.broken ? t.filter.info : null;
       const plants = hasPlants(t) ? 1 : 0;
-      const heading = algaeHeadingFor(B, t.size, { fish: fishLoad, eaters: grazers, filter: filt, plants: plants ? plantLoad : 0, decor: Math.max(0, t.decor - plants),
+      let heading = algaeHeadingFor(B, t.size, { fish: fishLoad, eaters: grazers, filter: filt, plants: plants ? plantLoad : 0, decor: Math.max(0, t.decor - plants),
         feedings: t.feedings + t.feedingsBefore, wafers: t.wafers + t.wafersBefore, level: setup.level });
+      if (N) {
+        // Fish and food feed algae only through nitrate; the filter houses bacteria instead of holding algae back; plants shade it.
+        const scale = algaeSizeScale(B, t.size);
+        const base = algaeLoadCapacity(B, t.size, { eaters: grazers, filter: filt, decor: Math.max(0, t.decor - plants), level: setup.level });
+        const load = Math.max(0, base.load + t.nitra * N.algaeLoadPerNitrate * scale - plantMass(t) * (P ? P.algaeShade : 0));
+        const capacity = Math.max(0.5, base.capacity - filterFish(t) * (alg.filterCapacityShare ?? 0.75) * (1 - clamp01(N.filterAlgaeShare)));
+        const r = load / capacity;
+        heading = r >= (alg.bloomFrom ?? 2) ? 3 : r >= (alg.overgrownFrom ?? 1) ? 2 : r >= (alg.healthyFrom ?? 0.25) ? 1 : 0;
+      }
       t.feedingsBefore = t.feedings; t.wafersBefore = t.wafers; t.feedings = t.wafers = 0;
       const next = algaeNextStage(t.stage, heading);
       if (next === 3 && t.stage !== 3) {
@@ -1888,7 +2062,10 @@ function simulate(setup, B, seed) {
       f.hunger = clamp01(f.hunger + 0.5 / Math.max(0.5, f.s.hungerToleranceDays) * rules.starvingThreshold);
       // Algae eaters graze in a Healthy green or Overgrown tank, or on wafers from the last two time steps.
       if (f.s.eatsAlgae && (t.stageAtStep === 1 || t.stageAtStep === 2 || t.wafersBefore > 0)) f.hunger = 0;
-      if (f.growth < 1 && !starving(f)) f.growth = Math.min(1, f.growth + 0.5 / Math.max(0.5, f.s.daysToAdult));
+      if (f.growth < 1 && !starving(f)) {
+        const hatchery = f.growth < 0.4 ? hasGear(t, "Hatchery") : null;
+        f.growth = Math.min(1, f.growth + 0.5 / Math.max(0.5, f.s.daysToAdult) * (hatchery ? Math.max(1, hatchery.amount) : 1));
+      }
       if (f.cooldown > 0) f.cooldown--;
       if (f.sinceFav < 99) f.sinceFav++;
     }
@@ -1917,7 +2094,35 @@ function simulate(setup, B, seed) {
 
     for (const t of tanks) {
       if (!t.cfg.breeding) continue;
-      chanceBreeding(t, t.cfg.role === 2 ? ts.pregnancyChanceBreederTank : ts.pregnancyChanceOtherTank);
+      let p = t.cfg.role === 2 ? ts.pregnancyChanceBreederTank : ts.pregnancyChanceOtherTank;
+      const row = O ? roleRow(O.roles, t) : null;
+      if (row) p *= Math.max(0, row.breedingChance);
+      const mop = hasGear(t, "SpawningMop");
+      if (mop) {
+        const adults = t.residents.filter((f) => stage(f) === 2), layers = adults.filter((f) => f.s.reproduction !== 1).length;
+        if (adults.length && layers * 2 >= adults.length) p *= Math.max(1, mop.amount);
+      }
+      chanceBreeding(t, clamp01(p));
+    }
+    if (O) for (const t of tanks) {
+      const fry = t.residents.filter((f) => f.growth < 0.4);
+      if (!fry.length) continue;
+      const row = roleRow(O.roles, t), most = Math.max(1, Math.floor(fry.length * clamp01(O.mostLostPerStep)));
+      let here = 0;
+      for (const f of fry) {
+        if (here >= most) break;
+        const base = row ? row.fryLoss : 0.05, water = fryWaterStress(f.s, t) * O.fryLossPerStress;
+        let p = (base + water + (f.s.rarity || 0) * O.fryLossPerRarity) * (1 - saved);
+        if (G && t.cfg.role === 2) {
+          const filterName = t.filter ? String(t.filter.info.name || "") : "";
+          if (t.filter && !t.filter.broken && !hasGear(t, "IntakeGuard") && !hasGear(t, "SpongeFilter") && !filterName.includes("Sponge")) p += G.intakeFryLoss;
+          const box = hasGear(t, "BreedingBox"); if (box) p *= 1 - clamp01(box.amount);
+          const hatch = hasGear(t, "Hatchery"); if (hatch) p -= Math.max(0, hatch.amount2);
+        }
+        if (!chance(clamp01(p))) continue;
+        killFish(t, f, water > base ? "a weak start in poor water" : t.cfg.role === 2 ? "a weak start" : "being eaten by tank mates", false);
+        here++; out.fryLost++;
+      }
     }
 
     for (const t of tanks) {
@@ -1962,6 +2167,11 @@ function simulate(setup, B, seed) {
       sick += t.residents.filter((f) => f.disease).length;
       out.tankAlive[i].push(alive(t));
       out.tankWater[i].push(t.wq);
+      if (N) {
+        out.tankAmmonia[i].push(t.amm); out.tankNitrite[i].push(t.nit); out.tankNitrate[i].push(t.nitra);
+        if (out.cycledDay[i] === null && t.residents.length && isCycled(t)) out.cycledDay[i] = day;
+        if (t.residents.length) { out.tankDays++; if (t.residents.some((f) => nitrogenStress(f.s, t) > 0)) out.stressedTankDays++; }
+      }
     });
     out.alive.push(total);
     out.money.push(money);
@@ -2041,6 +2251,15 @@ async function runSimulation(setup, onProgress) {
     alive: series((r) => r.alive), money: series((r) => r.money), sick: series((r) => r.sick),
     tankAlive: setup.tanks.map((_, i) => series((r) => r.tankAlive[i])),
     tankWater: setup.tanks.map((_, i) => series((r) => r.tankWater[i])),
+    water: runs[0].tankAmmonia[0] && runs[0].tankAmmonia[0].length ? {
+      ammonia: setup.tanks.map((_, i) => series((r) => r.tankAmmonia[i])),
+      nitrite: setup.tanks.map((_, i) => series((r) => r.tankNitrite[i])),
+      nitrate: setup.tanks.map((_, i) => series((r) => r.tankNitrate[i])),
+      cycledDay: setup.tanks.map((_, i) => { const d = runs.map((r) => r.cycledDay[i]).filter((x) => x !== null); return { mean: d.length ? d.reduce((a, b) => a + b, 0) / d.length : null, share: d.length / runs.length }; }),
+      stressedShare: mean((r) => (r.tankDays ? r.stressedTankDays / r.tankDays : 0)),
+    } : null,
+    fryLost: mean((r) => r.fryLost), eggsLost: mean((r) => r.eggsLost), waterChanges: mean((r) => r.waterChanges), tests: mean((r) => r.tests),
+    bottles: mean((r) => r.bottles), shocked: mean((r) => r.shocked), cuttings: mean((r) => r.cuttings), plantsLost: mean((r) => r.plantsLost),
     diary: runs[0].diary,
   };
 }
@@ -2058,6 +2277,8 @@ function simInput(obj, key, opts = {}) {
     control = el("input", { type: "checkbox", onchange: (e) => changed(e.target.checked) });
     control.checked = obj[key];
     return el("label", { class: "field check", title: opts.help || "" }, control, opts.label);
+  } else if (opts.numeric === false) {
+    control = el("input", { type: "text", value: obj[key] ?? "", oninput: (e) => changed(e.target.value) });
   } else {
     control = el("input", { type: "number", step: opts.step || "1", min: opts.min ?? 0, value: obj[key], oninput: (e) => { const n = parseFloat(e.target.value); if (!isNaN(n)) changed(n); } });
   }
@@ -2108,6 +2329,17 @@ function simTankCard(cfg, index, setup) {
       simInput(cfg, "treatWater", { label: "Treat the water for pests or bad pH" }),
       simInput(cfg, "repair", { label: "Repair broken equipment" }),
       simInput(cfg, "breeding", { label: "Let fish breed", help: "Off stops all breeding in this tank (the game can't do that; it's for testing)." })),
+    data.nitrogen && data.nitrogen.enabled !== false ? [
+      el("h3", {}, "Water cycle, breeder gear and plants"),
+      el("div", { class: "grid" },
+        simInput(cfg, "cycled", { label: "Starts cycled", help: "Off: a brand new tank whose bacteria still have to grow." }),
+        simInput(cfg, "testWater", { label: "Test the water each session", help: "Then change water on what the tubes show (more with fry or fussy fish). Off: the fixed number of changes below." }),
+        simInput(cfg, "waterChanges", { label: "Water changes per session (untested)", min: 0 }),
+        simInput(cfg, "bigChanges", { label: "Make them big changes", help: "Big changes take out more but can shock Rare and rarer fish." }),
+        simInput(cfg, "bottledBacteria", { label: "Bottled bacteria while uncycled" }),
+        data.livingPlants ? simInput(cfg, "livePlants", { label: "Living plants", min: 0, help: "They eat nitrate, shade algae and house bacteria; starved or in a bloom they melt." }) : null,
+        data.livingPlants ? simInput(cfg, "trimPlants", { label: "Trim grown plants (cuttings back to the supplier)" }) : null,
+        data.breederGear && cfg.role === 2 ? simInput(cfg, "gear", { label: "Breeder gear (ids, comma separated)", numeric: false, help: (data.breederGear.items || []).map((i) => i.id).join(", ") }) : null)] : null,
     el("h3", {}, "Fish"),
     el("div", { class: "scroll" }, el("table", {},
       el("thead", {}, el("tr", {}, el("th", {}, "Species"), el("th", {}, "How many"), el("th", {}, "Start as"), el("th", {}, "Needs"), el("th"))),
@@ -2173,10 +2405,12 @@ function renderSimResults(r) {
   const money = [
     ["Starting fish", r.cost.fish], ["Tanks and upgrades", r.cost.tanks], ["Equipment", r.cost.equipment], ["Food", r.cost.food],
     ["Medicine", r.cost.medicine], ["Water conditioner", r.cost.conditioner], ["Repairs", r.cost.repairs],
+    ["Water changes, tests, bacteria", r.cost.water || 0], ["Breeder gear", r.cost.gear || 0], ["Living plants", r.cost.plants || 0],
   ].filter(([, v]) => v > 0);
   const moneyRows = [
     ...money.map(([k, v]) => el("tr", {}, el("td", {}, k), el("td", {}, `-${money$(v)}`))),
     r.income.sales ? el("tr", {}, el("td", {}, "Fish sold"), el("td", {}, `+${money$(r.income.sales)}`)) : null,
+    r.income.cuttings ? el("tr", {}, el("td", {}, "Plant cuttings"), el("td", {}, `+${money$(r.income.cuttings)}`)) : null,
     r.income.allowance ? el("tr", {}, el("td", {}, "From Grandma"), el("td", {}, `+${money$(r.income.allowance)}`)) : null,
     el("tr", {}, el("th", {}, "Spent in all"), el("th", {}, money$(spend))),
   ];
@@ -2187,6 +2421,12 @@ function renderSimResults(r) {
   const notes = [];
   if (r.missedFeedings) notes.push(`${fmt1(r.missedFeedings)} feedings were skipped for lack of money.`);
   if (r.breakdowns) notes.push(`Equipment broke down ${fmt1(r.breakdowns)} times.`);
+  if (r.water) {
+    const cyc = r.water.cycledDay.map((c, i) => `tank ${i + 1} ${c.share ? `day ${fmt1(c.mean)}${c.share < 1 ? ` (${Math.round(c.share * 100)}% of runs)` : ""}` : "never"}`).join(", ");
+    notes.push(`Cycled: ${cyc}. Water over a fish's limit on ${Math.round(r.water.stressedShare * 100)}% of tank-days. ${fmt1(r.waterChanges)} water changes, ${fmt1(r.tests)} tests, ${fmt1(r.bottles)} bottles of bacteria${r.shocked ? `, ${fmt1(r.shocked)} fish shocked by big changes` : ""}.`);
+  }
+  if (r.fryLost || r.eggsLost) notes.push(`${fmt1(r.fryLost)} fry and ${fmt1(r.eggsLost)} eggs lost.`);
+  if (r.cuttings || r.plantsLost) notes.push(`${fmt1(r.cuttings)} plant cuttings trimmed${r.plantsLost ? `, ${fmt1(r.plantsLost)} plants melted away` : ""}.`);
 
   const days = r.alive.mean.length;
   const charts = el("div", { class: "charts" },
@@ -2194,7 +2434,8 @@ function renderSimResults(r) {
     lineChart("Money", r.money, money$, days),
     lineChart("Sick fish", r.sick, (v) => fmt1(v), days));
   const tankCharts = s.tanks.length > 1 ? el("div", { class: "charts" }, s.tanks.map((t, i) => lineChart(`Tank ${i + 1} (${SIM_ROLES[t.role]}): fish alive`, r.tankAlive[i], (v) => fmt1(v), days))) : null;
-  const waterCharts = el("div", { class: "charts" }, s.tanks.map((t, i) => lineChart(`Tank ${i + 1} water quality`, r.tankWater[i], (v) => `${Math.round(v * 100)}%`, days, 1)));
+  const waterCharts = el("div", { class: "charts" }, s.tanks.map((t, i) => lineChart(`Tank ${i + 1} water quality`, r.tankWater[i], (v) => `${Math.round(v * 100)}%`, days, 1)),
+    r.water ? s.tanks.flatMap((t, i) => [lineChart(`Tank ${i + 1} ammonia (ppm)`, r.water.ammonia[i], (v) => v.toFixed(2), days), lineChart(`Tank ${i + 1} nitrite (ppm)`, r.water.nitrite[i], (v) => v.toFixed(2), days), lineChart(`Tank ${i + 1} nitrate (ppm)`, r.water.nitrate[i], (v) => fmt1(v), days)]) : null);
 
   return [
     el("div", { class: "card", id: "sim-results" },

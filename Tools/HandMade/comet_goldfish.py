@@ -355,10 +355,23 @@ def fin_sheet(name, rect, base, tip_dir, length, normal, rows, thick_root, thick
         s, t = grid_st[c][r]
         return cs.rect_uv(rect, s, t)
 
+    def outward_face(ids, uvs, out):
+        # Wind the face so its normal points along `out` (away from the fin's middle): the fins are
+        # drawn one-sided, so a face wound the wrong way is invisible from outside.
+        pts = [np.asarray(p.v[i], dtype=float) for i in ids]
+        n = np.zeros(3)
+        for k in range(len(pts)):
+            n += np.cross(pts[k], pts[(k + 1) % len(pts)])
+        if np.dot(n, out) < 0:
+            ids, uvs = ids[::-1], uvs[::-1]
+        p.face(ids, uvs)
+
     for c in range(cols - 1):
         for r in range(rows - 1):
-            p.face([front[c][r], front[c + 1][r], front[c + 1][r + 1], front[c][r + 1]], [uv(c, r), uv(c + 1, r), uv(c + 1, r + 1), uv(c, r + 1)])
-            p.face([back[c][r], back[c][r + 1], back[c + 1][r + 1], back[c + 1][r]], [uv(c, r), uv(c, r + 1), uv(c + 1, r + 1), uv(c + 1, r)])
+            n = grid_n[c][r] + grid_n[c + 1][r + 1]
+            outward_face([front[c][r], front[c + 1][r], front[c + 1][r + 1], front[c][r + 1]], [uv(c, r), uv(c + 1, r), uv(c + 1, r + 1), uv(c, r + 1)], n)
+            outward_face([back[c][r], back[c][r + 1], back[c + 1][r + 1], back[c + 1][r]], [uv(c, r), uv(c, r + 1), uv(c + 1, r + 1), uv(c + 1, r)], -n)
+    centre = np.mean([m for col in grid_mid for m in col], axis=0)
     # The rim, on its own vertices so the faces' shading stays crisp to the edge.
     loop = [(c, 0) for c in range(cols)] + [(cols - 1, r) for r in range(1, rows)] + \
            [(c, rows - 1) for c in range(cols - 2, -1, -1)] + [(0, r) for r in range(rows - 2, 0, -1)]
@@ -366,7 +379,8 @@ def fin_sheet(name, rect, base, tip_dir, length, normal, rows, thick_root, thick
         c0, r0 = loop[k]
         c1, r1 = loop[(k + 1) % len(loop)]
         ids = [p.copy(front[c0][r0]), p.copy(front[c1][r1]), p.copy(back[c1][r1]), p.copy(back[c0][r0])]
-        p.face(ids, [uv(c0, r0), uv(c1, r1), uv(c1, r1), uv(c0, r0)])
+        edge = 0.5 * (grid_mid[c0][r0] + grid_mid[c1][r1])
+        outward_face(ids, [uv(c0, r0), uv(c1, r1), uv(c1, r1), uv(c0, r0)], edge - centre)
     return p
 
 
@@ -520,11 +534,15 @@ def to_object(piece, name):
     mesh.uv_layers.active = layers["UVMap"]
     for poly in mesh.polygons:
         poly.use_smooth = True
-    bm = bmesh.new()
-    bm.from_mesh(mesh)
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    bm.to_mesh(mesh)
-    bm.free()
+    if name == "Body":
+        # The body is one closed surface, so its faces can be turned outwards automatically. The fins'
+        # two sheets and rim are separate pieces that this would turn the same way (half of them inside
+        # out, invisible from one side once back faces are culled), so they keep the winding they were built with.
+        bm = bmesh.new()
+        bm.from_mesh(mesh)
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        bm.to_mesh(mesh)
+        bm.free()
     obj = bpy.data.objects.new(name, mesh)
     bpy.context.scene.collection.objects.link(obj)
     return obj

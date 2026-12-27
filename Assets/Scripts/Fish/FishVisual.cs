@@ -297,7 +297,10 @@ namespace FishBreeder
             look.near.RecalculateBounds();
             look.movesFins = FishFinMotion.Write(look.near, pieces, merged);
             foreach (var group in groups) Destroy(group);
-            look.far = MeshDecimator.Simplify(look.near, FarCells);
+            // See-through fins are thin shells that the coarse grid would flatten to lines: they stay whole.
+            var keepWhole = new List<int>();
+            for (int i = 0; i < look.slots.Count; i++) if (look.slots[i].fins) keepWhole.Add(i);
+            look.far = MeshDecimator.Simplify(look.near, FarCells, null, keepWhole);
             looks[pieces] = look;
             return look;
         }

@@ -7,7 +7,8 @@ namespace FishBreeder
     /// Makes a rough low-poly copy of a mesh for seeing from far away (level of detail), by
     /// vertex clustering: the mesh is cut into a grid of cells, every vertex in a cell becomes one,
     /// and triangles that shrink to nothing are dropped. Crude up close, fine at a few pixels tall.
-    /// Submeshes stay apart, so each keeps its own material.
+    /// Submeshes stay apart, so each keeps its own material. Submeshes named in keepWhole are copied
+    /// as they are: thin see-through fins would collapse to lines in a grid this coarse.
     /// </summary>
     public static class MeshDecimator
     {
@@ -61,7 +62,8 @@ namespace FishBreeder
         }
 
         /// <param name="cellsAlongLongest">Grid cells along the mesh's longest side: fewer means fewer triangles.</param>
-        public static Mesh Simplify(Mesh source, int cellsAlongLongest, string name = null)
+        /// <param name="keepWhole">Submeshes to keep at full detail, or null.</param>
+        public static Mesh Simplify(Mesh source, int cellsAlongLongest, string name = null, ICollection<int> keepWhole = null)
         {
             var size = source.bounds.size;
             float cell = Mathf.Max(size.x, Mathf.Max(size.y, size.z)) / Mathf.Max(2, cellsAlongLongest);
@@ -89,6 +91,29 @@ namespace FishBreeder
                 var kept = new List<int>(triangles.Length / 4);
                 var seen = new HashSet<long>();
                 grid.remap.Clear();
+                if (keepWhole != null && keepWhole.Contains(s))
+                {
+                    // Every vertex its own cluster (on its own grid key), every triangle kept.
+                    foreach (int index in triangles)
+                    {
+                        if (!grid.remap.TryGetValue(index, out int id))
+                        {
+                            id = clusters.Count;
+                            clusters.Add(new Cluster
+                            {
+                                position = vertices[index], count = 1,
+                                normal = hasNormals ? normals[index] : Vector3.up,
+                                firstNormal = hasNormals ? normals[index] : Vector3.up,
+                                uv = hasUvs ? uvs[index] : Vector2.zero,
+                                tangent = hasTangents ? tangents[index] : new Vector4(1f, 0f, 0f, 1f),
+                            });
+                            grid.remap[index] = id;
+                        }
+                        kept.Add(id);
+                    }
+                    submeshTriangles.Add(kept);
+                    continue;
+                }
                 for (int t = 0; t < triangles.Length; t += 3)
                 {
                     int a = grid.Remap(triangles[t], s), b = grid.Remap(triangles[t + 1], s), c = grid.Remap(triangles[t + 2], s);

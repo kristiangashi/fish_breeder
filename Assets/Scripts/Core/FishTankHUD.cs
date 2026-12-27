@@ -938,23 +938,6 @@ namespace FishBreeder.Core
             }
 
             if (ui.Button($"{(devShowFish ? "▾" : "▸")} <b>Add fish</b>  <size=11>tiny {tank.TinyCount} / {tank.Capacity}, small {tank.GroupCount(SizeGroup.Small)} / {tank.GroupCapacity(SizeGroup.Small)}, medium {tank.GroupCount(SizeGroup.Medium)} / {tank.GroupCapacity(SizeGroup.Medium)}, large {tank.GroupCount(SizeGroup.Large)} / {tank.GroupCapacity(SizeGroup.Large)}</size>", "fb-button fb-fold")) devShowFish = !devShowFish;
-            // Which comet goldfish model fish wear: the hand-made one, the old Meshy one, or every other comet each way.
-            ui.BeginRow("fb-row fb-wrap");
-            ui.Label("Comet goldfish model", "fb-text fb-dev-label");
-            var cometLook = FishModelLibrary.CometChoice;
-            foreach (var (look, label, tip) in new[]
-            {
-                (FishModelLibrary.CometLook.HandMade, "Hand-made", "Modelled, painted and animated by Claude"),
-                (FishModelLibrary.CometLook.Meshy, "Meshy", "The old Meshy model"),
-                (FishModelLibrary.CometLook.Both, "Both", "Every other comet wears each, to compare them side by side"),
-            })
-                if (ui.Button(label, cometLook == look ? "fb-button fb-button--tiny fb-button--primary" : "fb-button fb-button--tiny", true, tip) && cometLook != look)
-                {
-                    FishModelLibrary.CometChoice = look;
-                    FishVisual.RebuildComets();
-                }
-            ui.Pop();
-
             if (!devShowFish) return;
             string heading = null;
             foreach (var species in Species.ByWaterSizeName())

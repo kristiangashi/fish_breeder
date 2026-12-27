@@ -33,11 +33,6 @@ namespace FishBreeder
             public FishModelLibrary.Entry entry;
             /// <summary>Body (fill patches count as body), Dorsal, Ventral, Pectoral or Tail.</summary>
             public string role;
-            /// <summary>
-            /// Mouth and fin movement made with the model (hand-made fish), per vertex in canonical space:
-            /// xyz = full swing, w = channel + 0.9 * lag, as <see cref="FishFinMotion"/> writes it. Null for Meshy parts.
-            /// </summary>
-            public Vector4[] motion;
         }
 
         class Part
@@ -246,18 +241,7 @@ namespace FishBreeder
                 var t = m.MultiplyVector(tangents[i]).normalized;
                 tangents[i] = new Vector4(t.x, t.y, t.z, tangents[i].w);
             }
-            var motion = AuthoredMotion(src, m);
-            if (source != body)
-            {
-                Fit(vertices, source, body, role);
-                // A fin worn by another body is scaled to it; its swing scales the same way.
-                if (motion != null)
-                {
-                    float k = body.BodyLength / source.BodyLength;
-                    for (int i = 0; i < motion.Length; i++)
-                        motion[i] = new Vector4(motion[i].x * k, motion[i].y * k, motion[i].z * k, motion[i].w);
-                }
-            }
+            if (source != body) Fit(vertices, source, body, role);
 
             var mesh = new Mesh { name = $"{source.entry.displayName} {role} on {body.entry.displayName}" };
             if (vertices.Length > 65000) mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
@@ -270,82 +254,7 @@ namespace FishBreeder
             mesh.SetTriangles(triangles, 0);
             mesh.RecalculateBounds();
             if (normals.Length != vertices.Length) mesh.RecalculateNormals();
-            return new Piece { mesh = mesh, entry = material.entry, role = role, motion = motion };
-        }
-
-        /// <summary>
-        /// Movement made with the model, if it has it: uv2 = swing x, y and uv3 = swing z, motion code
-        /// (in the modelling program's axes), uv4 / uv5 = each vertex's own position in those axes.
-        /// The FBX import turns, mirrors and scales the vertices but not UV data, so the map from those
-        /// stored positions to the imported ones is worked out (least squares) and the swing goes through
-        /// it, then into canonical space with <paramref name="toCanonical"/>. Null if the mesh has none.
-        /// </summary>
-        static Vector4[] AuthoredMotion(Mesh src, Matrix4x4 toCanonical)
-        {
-            if (src.uv2 == null || src.uv2.Length == 0) return null;
-            var swingXY = new List<Vector2>(); var swingZW = new List<Vector2>();
-            var restXY = new List<Vector2>(); var restZ = new List<Vector2>();
-            src.GetUVs(1, swingXY); src.GetUVs(2, swingZW); src.GetUVs(3, restXY); src.GetUVs(4, restZ);
-            var vertices = src.vertices;
-            int n = vertices.Length;
-            if (swingXY.Count != n || swingZW.Count != n || restXY.Count != n || restZ.Count != n) return null;
-
-            // Affine fit: imported = A * stored + t, from the normal equations (4x4).
-            var ata = new double[4, 4];
-            var atb = new double[4, 3];
-            for (int i = 0; i < n; i++)
-            {
-                double[] p = { restXY[i].x, restXY[i].y, restZ[i].x, 1.0 };
-                var v = vertices[i];
-                for (int r = 0; r < 4; r++)
-                {
-                    for (int c = 0; c < 4; c++) ata[r, c] += p[r] * p[c];
-                    atb[r, 0] += p[r] * v.x; atb[r, 1] += p[r] * v.y; atb[r, 2] += p[r] * v.z;
-                }
-            }
-            var x = Solve4(ata, atb);
-            if (x == null) return null;
-            var turn = Matrix4x4.identity;
-            for (int r = 0; r < 3; r++)
-                for (int c = 0; c < 3; c++)
-                    turn[r, c] = (float)x[c, r];
-
-            var motion = new Vector4[n];
-            for (int i = 0; i < n; i++)
-            {
-                var swing = new Vector3(swingXY[i].x, swingXY[i].y, swingZW[i].x);
-                var moved = toCanonical.MultiplyVector(turn.MultiplyVector(swing));
-                float code = swingZW[i].y;
-                motion[i] = code < 0.5f ? Vector4.zero : new Vector4(moved.x, moved.y, moved.z, code);
-            }
-            return motion;
-        }
-
-        /// <summary>Solves the 4x4 system a * x = b (three right-hand sides) by Gaussian elimination; null if singular.</summary>
-        static double[,] Solve4(double[,] a, double[,] b)
-        {
-            a = (double[,])a.Clone();
-            b = (double[,])b.Clone();
-            for (int col = 0; col < 4; col++)
-            {
-                int pivot = col;
-                for (int r = col + 1; r < 4; r++) if (System.Math.Abs(a[r, col]) > System.Math.Abs(a[pivot, col])) pivot = r;
-                if (System.Math.Abs(a[pivot, col]) < 1e-12) return null;
-                for (int c = 0; c < 4; c++) { var t = a[col, c]; a[col, c] = a[pivot, c]; a[pivot, c] = t; }
-                for (int c = 0; c < 3; c++) { var t = b[col, c]; b[col, c] = b[pivot, c]; b[pivot, c] = t; }
-                for (int r = 0; r < 4; r++)
-                {
-                    if (r == col) continue;
-                    double f = a[r, col] / a[col, col];
-                    for (int c = 0; c < 4; c++) a[r, c] -= f * a[col, c];
-                    for (int c = 0; c < 3; c++) b[r, c] -= f * b[col, c];
-                }
-            }
-            var x = new double[4, 3];
-            for (int r = 0; r < 4; r++)
-                for (int c = 0; c < 3; c++)
-                    x[r, c] = b[r, c] / a[r, r];
-            return x;
+            return new Piece { mesh = mesh, entry = material.entry, role = role };
         }
 
         /// <summary>Moves a part from its own body onto another one (see the class summary).</summary>

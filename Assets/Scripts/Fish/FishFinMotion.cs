@@ -11,8 +11,10 @@ namespace FishBreeder
     /// 1 the mouth (lower jaw drops around a hinge behind the mouth corners, the upper lip lifts a little),
     /// 2 the pectoral fins (they flare out from their roots and fold back, tips trailing),
     /// 3 the dorsal and ventral fins (a sideways ripple running from head to tail),
-    /// 4 the tail fin (its rays flex behind the body's beat).
-    /// Small fish don't get the channel, so the shader leaves them as they were.
+    /// 4 the tail fin (its rays flex behind the body's beat),
+    /// 5 the gill covers (they flare out after each gulp; only fish made with their own movement have it).
+    /// Small fish don't get the channel, so the shader leaves them as they were. Hand-made fish bring
+    /// their own movement in their parts (<see cref="FishParts.Piece.motion"/>), which is used as it is.
     /// </summary>
     public static class FishFinMotion
     {
@@ -24,13 +26,14 @@ namespace FishBreeder
         const float MedianSwing = 0.035f, TailSwing = 0.045f;
 
         /// <summary>
-        /// Writes the movement channel into <paramref name="mesh"/>, the pieces combined kit by kit in
-        /// <paramref name="order"/> (as FishVisual merges them). False if the body doesn't move its mouth and fins.
+        /// Writes the movement channel into <paramref name="mesh"/>, made of <paramref name="merged"/> in that
+        /// order (as FishVisual merges them). False if nothing on the fish moves its mouth and fins.
         /// </summary>
-        public static bool Write(Mesh mesh, List<FishParts.Piece> pieces, List<FishModelLibrary.Entry> order)
+        public static bool Write(Mesh mesh, List<FishParts.Piece> pieces, List<FishParts.Piece> merged)
         {
             var body = pieces[0].entry;
-            if (body == null || !body.animateMouthAndFins) return false;
+            bool generic = body != null && body.animateMouthAndFins;
+            if (!generic && !pieces.Exists(p => p.motion != null)) return false;
 
             // The closed body's outline along its length, to tell how far each fin point stands out.
             float zCut = float.MaxValue, zNose = float.MinValue;
@@ -62,21 +65,29 @@ namespace FishBreeder
             }
 
             var data = new List<Vector4>(mesh.vertexCount);
-            foreach (var entry in order)
-                foreach (var piece in pieces)
+            foreach (var piece in merged)
+            {
+                var vertices = piece.mesh.vertices;
+                if (piece.motion != null && piece.motion.Length == vertices.Length)
                 {
-                    if (piece.entry != entry) continue;
-                    var vertices = piece.mesh.vertices;
-                    switch (piece.role)
-                    {
-                        case FishParts.Body: AddMouth(data, vertices, body); break;
-                        case FishParts.Pectoral: AddPectorals(data, vertices); break;
-                        case FishParts.Dorsal: AddMedian(data, vertices, top, zCut, bodyLength, true); break;
-                        case FishParts.Ventral: AddMedian(data, vertices, bottom, zCut, bodyLength, false); break;
-                        case FishParts.Tail: AddTail(data, vertices, zCut); break;
-                        default: foreach (var _ in vertices) data.Add(Vector4.zero); break;
-                    }
+                    data.AddRange(piece.motion);
+                    continue;
                 }
+                if (!generic)
+                {
+                    foreach (var _ in vertices) data.Add(Vector4.zero);
+                    continue;
+                }
+                switch (piece.role)
+                {
+                    case FishParts.Body: AddMouth(data, vertices, body); break;
+                    case FishParts.Pectoral: AddPectorals(data, vertices); break;
+                    case FishParts.Dorsal: AddMedian(data, vertices, top, zCut, bodyLength, true); break;
+                    case FishParts.Ventral: AddMedian(data, vertices, bottom, zCut, bodyLength, false); break;
+                    case FishParts.Tail: AddTail(data, vertices, zCut); break;
+                    default: foreach (var _ in vertices) data.Add(Vector4.zero); break;
+                }
+            }
             if (data.Count != mesh.vertexCount)
             {
                 Debug.LogWarning($"[FishBreeder] {mesh.name}: mouth and fin movement skipped, vertex count {data.Count} != {mesh.vertexCount}.");

@@ -120,13 +120,15 @@ namespace FishBreeder
 
             var library = modelLibrary != null ? modelLibrary : DefaultLibrary;
             string speciesId = fryLook ? FryModelSpecies : phenotype.species.id;
-            var entry = library != null ? library.Find(speciesId, phenotype.finShape, phenotype.tailShape) : null;
+            // Comparison setting: some or all comets wear the Meshy comet instead of the hand-made one.
+            int seed = GetInstanceID();
+            var entry = library != null ? library.Find(speciesId, phenotype.finShape, phenotype.tailShape, FishModelLibrary.VariantFor(speciesId, seed)) : null;
             float length = fryLook ? FryLength : phenotype.lengthMeters;
             List<FishParts.Piece> pieces = null;
             if (entry != null)
             {
-                var fins = fryLook ? entry : library.Find(phenotype.finSpecies.id, phenotype.finShape, phenotype.tailShape);
-                var tail = fryLook ? entry : library.Find(phenotype.tailSpecies.id, phenotype.finShape, phenotype.tailShape);
+                var fins = fryLook ? entry : library.Find(phenotype.finSpecies.id, phenotype.finShape, phenotype.tailShape, FishModelLibrary.VariantFor(phenotype.finSpecies.id, seed));
+                var tail = fryLook ? entry : library.Find(phenotype.tailSpecies.id, phenotype.finShape, phenotype.tailShape, FishModelLibrary.VariantFor(phenotype.tailSpecies.id, seed));
                 pieces = FishParts.Assemble(entry, fins, tail);
             }
             if (pieces != null) BuildFromParts(entry, pieces, length, phenotype.bodyColor, !fryLook);
@@ -213,8 +215,8 @@ namespace FishBreeder
             // The bent body can reach a little outside the rest pose; keep it from being culled.
             var cullBounds = bounds;
             cullBounds.Expand(bounds.size.magnitude * 0.5f);
-            var materials = new Material[look.entries.Count];
-            for (int i = 0; i < materials.Length; i++) materials[i] = SharedMaterial(look.entries[i], textured);
+            var materials = new Material[look.slots.Count];
+            for (int i = 0; i < materials.Length; i++) materials[i] = SharedMaterial(look.slots[i].entry, textured, look.slots[i].fins);
             var unit = AddUnit(space);
             var near = AddSwimRenderer(MeshPart("Body", look.near, materials, space, cullBounds), unit, space, bounds, false);
             if (look.movesFins)
@@ -235,15 +237,22 @@ namespace FishBreeder
             UpdateLods();
         }
 
-        /// <summary>One look (body, fins and tail combination) baked into a mesh, a submesh per kit it came from.</summary>
+        /// <summary>
+        /// One look (body, fins and tail combination) baked into a mesh, a submesh per kit it came from,
+        /// and one more for the see-through fins of a kit that has them.
+        /// </summary>
         class Look
         {
             public Mesh near, far;
             public Bounds bounds;
             /// <summary>The near mesh carries mouth and fin movement (a big fish's look).</summary>
             public bool movesFins;
-            public readonly List<FishModelLibrary.Entry> entries = new List<FishModelLibrary.Entry>();
+            /// <summary>Each submesh: the kit whose texture it wears, and whether it's that kit's see-through fins.</summary>
+            public readonly List<(FishModelLibrary.Entry entry, bool fins)> slots = new List<(FishModelLibrary.Entry, bool)>();
         }
+
+        /// <summary>Whether a piece goes in its kit's see-through fin submesh.</summary>
+        static bool SeeThrough(FishParts.Piece piece) => piece.entry != null && piece.entry.translucentFins && piece.role != FishParts.Body;
 
         static readonly Dictionary<List<FishParts.Piece>, Look> looks = new Dictionary<List<FishParts.Piece>, Look>();
 
@@ -259,14 +268,17 @@ namespace FishBreeder
             foreach (var piece in pieces) look.bounds.Encapsulate(piece.mesh.bounds);
 
             var groups = new List<Mesh>();
+            var merged = new List<FishParts.Piece>();
             foreach (var piece in pieces)
             {
-                if (look.entries.Contains(piece.entry)) continue;
-                look.entries.Add(piece.entry);
+                var slot = (piece.entry, SeeThrough(piece));
+                if (look.slots.Contains(slot)) continue;
+                look.slots.Add(slot);
                 var parts = new List<CombineInstance>();
                 foreach (var other in pieces)
                 {
-                    if (other.entry != piece.entry) continue;
+                    if (other.entry != slot.Item1 || SeeThrough(other) != slot.Item2) continue;
+                    merged.Add(other);
                     for (int sub = 0; sub < other.mesh.subMeshCount; sub++)
                         parts.Add(new CombineInstance { mesh = other.mesh, subMeshIndex = sub, transform = Matrix4x4.identity });
                 }
@@ -283,7 +295,7 @@ namespace FishBreeder
             if (vertexCount > 65000) look.near.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
             look.near.CombineMeshes(all, false, false);
             look.near.RecalculateBounds();
-            look.movesFins = FishFinMotion.Write(look.near, pieces, look.entries);
+            look.movesFins = FishFinMotion.Write(look.near, pieces, merged);
             foreach (var group in groups) Destroy(group);
             look.far = MeshDecimator.Simplify(look.near, FarCells);
             looks[pieces] = look;
@@ -291,14 +303,22 @@ namespace FishBreeder
         }
 
         static readonly Dictionary<FishModelLibrary.Entry, Material>[] sharedMaterials =
-            { new Dictionary<FishModelLibrary.Entry, Material>(), new Dictionary<FishModelLibrary.Entry, Material>() };
-
-        /// <summary>The swim material for a kit, shared by every fish wearing it (grey and untextured for fry).</summary>
-        static Material SharedMaterial(FishModelLibrary.Entry entry, bool textured)
         {
-            var cache = sharedMaterials[textured ? 1 : 0];
+            new Dictionary<FishModelLibrary.Entry, Material>(), new Dictionary<FishModelLibrary.Entry, Material>(),
+            new Dictionary<FishModelLibrary.Entry, Material>(), new Dictionary<FishModelLibrary.Entry, Material>(),
+        };
+
+        /// <summary>
+        /// The swim material for a kit, shared by every fish wearing it (grey and untextured for fry);
+        /// <paramref name="fins"/> gives the kit's see-through fin material instead.
+        /// </summary>
+        static Material SharedMaterial(FishModelLibrary.Entry entry, bool textured, bool fins = false)
+        {
+            var cache = sharedMaterials[(textured ? 1 : 0) + (fins ? 2 : 0)];
             if (cache.TryGetValue(entry, out var known) && known != null) return known;
-            var material = new Material(SwimShader) { name = entry.displayName + (textured ? "" : " (fry)"), color = textured ? Color.white : FryGrey, enableInstancing = true };
+            var shader = fins ? FinShader : SwimShader;
+            var material = new Material(shader) { name = entry.displayName + (fins ? " fins" : "") + (textured ? "" : " (fry)"), color = textured ? Color.white : FryGrey, enableInstancing = true };
+            if (fins && material.HasProperty("_Transmission")) material.SetFloat("_Transmission", entry.finTransmission);
             if (textured && entry.albedo != null) material.mainTexture = entry.albedo;
             if (entry.normalMap != null && material.HasProperty("_BumpMap")) material.SetTexture("_BumpMap", entry.normalMap);
             if (textured && entry.smoothnessMap != null && material.HasProperty("_SmoothnessMap")) material.SetTexture("_SmoothnessMap", entry.smoothnessMap);
@@ -447,7 +467,8 @@ namespace FishBreeder
         float ApplyBendStart(FishModelLibrary.Entry entry)
         {
             var species = Genetics.Species.Find(entry.species);
-            float bendStart = species != null ? Mathf.Clamp01(species.bendStart) : 0.1f + entry.bodyStiffness * 0.45f;
+            float bendStart = entry.bendStart >= 0f ? Mathf.Clamp01(entry.bendStart)
+                : species != null ? Mathf.Clamp01(species.bendStart) : 0.1f + entry.bodyStiffness * 0.45f;
             float stiffness = Mathf.Clamp01((bendStart - 0.1f) / 0.45f);
             if (spine != null)
             {
@@ -508,7 +529,7 @@ namespace FishBreeder
             StartSpine(entry, lengthMeters);
         }
 
-        static Shader swimShader;
+        static Shader swimShader, finShader;
 
         static Shader SwimShader
         {
@@ -516,6 +537,16 @@ namespace FishBreeder
             {
                 if (swimShader == null) swimShader = Resources.Load<Shader>("Shaders/FishSwim");
                 return swimShader != null && swimShader.isSupported ? swimShader : MaterialFactory.Lit;
+            }
+        }
+
+        /// <summary>See-through fins (FishSwimFin), or the body shader where that can't run.</summary>
+        static Shader FinShader
+        {
+            get
+            {
+                if (finShader == null) finShader = Resources.Load<Shader>("Shaders/FishSwimFin");
+                return finShader != null && finShader.isSupported ? finShader : SwimShader;
             }
         }
 
@@ -588,6 +619,21 @@ namespace FishBreeder
                 if (found != null) return found;
             }
             return null;
+        }
+
+        /// <summary>Rebuilds every comet's model, after the comparison setting (<see cref="FishModelLibrary.CometChoice"/>) changes.</summary>
+        public static void RebuildComets()
+        {
+            foreach (var fish in FindObjectsByType<Fish>(FindObjectsSortMode.None))
+            {
+                if (fish == null || fish.Visual == null || fish.IsDead) continue;
+                var p = fish.Phenotype;
+                string comet = Genetics.Species.CometGoldfish.id;
+                if (p.species.id != comet && p.finSpecies.id != comet && p.tailSpecies.id != comet) continue;
+                fish.Visual.Build(p, fish.Stage == LifeStage.Fry);
+                fish.Visual.ResetSpine();
+                if (fish.Health != null) fish.Health.RefreshTint();
+            }
         }
 
         /// <summary>Straightens the body along the current heading, e.g. after the fish is moved to another tank.</summary>
@@ -748,9 +794,15 @@ namespace FishBreeder
             pectoralPhase = Mathf.Repeat(pectoralPhase + deltaTime * Mathf.PI * 2f * Mathf.Lerp(0.9f, 1.7f, scull), Mathf.PI * 2f);
             float pectorals = Mathf.Clamp01(0.3f + 0.6f * hover + 0.5f * turning) * Mathf.Lerp(1f, 0.35f, Mathf.Clamp01(effort - 0.8f));
 
+            // Gill covers flare as the mouth closes, pushing the water out behind them.
+            float flare = 0.5f - 0.5f * Mathf.Cos(breathPhase - Mathf.PI * 0.85f);
+            float gills = flare * flare * Mathf.Lerp(0.55f, 1f, exertion);
+
             float fins = 0.35f + 0.65f * Mathf.Clamp01(stroke);
+            // A long flowing tail keeps rippling a little even when the fish hangs still.
+            float flex = Mathf.Max(Mathf.Clamp01(stroke), modelEntry != null ? modelEntry.tailFlowAtRest : 0f);
             finMotion = new Vector4(mouth, pectoralPhase, pectorals, swimPhase);
-            finMotion2 = new Vector4(fins, Mathf.Clamp01(stroke), 0f, 0f);
+            finMotion2 = new Vector4(Mathf.Max(fins, flex), flex, gills, 0f);
             foreach (var swim in swimRenderers)
                 if (swim.finMotion) ApplyBlock(swim);
         }

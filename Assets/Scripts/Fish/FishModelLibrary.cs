@@ -19,6 +19,8 @@ namespace FishBreeder
             public string displayName = "Fish";
             [Tooltip("Species id this model is for (see Species). Empty matches any species.")]
             public string species;
+            [Tooltip("Optional: another look for the same species, used only when asked for by name (e.g. the Meshy comet kept for comparison).")]
+            public string variant;
             [Tooltip("Optional: only use this model for fish with these fins and tail.")]
             public bool matchFinsAndTail;
             public FinShape finShape;
@@ -46,6 +48,16 @@ namespace FishBreeder
             public float tailBeatsPerSecond = 2.4f;
             [Tooltip("Only for models without a species: 0 = slender fish that bend along most of their body; 1 = deep-bodied fish whose front half stays stiff. Species set where their body bends with bendStart (console Swimming tab).")]
             [Range(0f, 1f)] public float bodyStiffness = 0.3f;
+            [Tooltip("Where this model's body starts to wiggle, as a share of the whole model from the nose; -1 uses the species' bendStart. For a model whose tail fin is much longer than the species' usual one.")]
+            public float bendStart = -1f;
+            [Tooltip("Least the tail fin keeps rippling when the fish hangs still (0..1 of a full stroke): long flowing tails never quite stop.")]
+            [Range(0f, 1f)] public float tailFlowAtRest;
+
+            [Header("Fins")]
+            [Tooltip("Draw the fins see-through (FishSwimFin shader, the albedo's alpha), with light shining through them from behind.")]
+            public bool translucentFins;
+            [Tooltip("How much light from behind shines through the see-through fins.")]
+            [Range(0f, 2f)] public float finTransmission = 0.8f;
 
             [Header("Mouth and fins")]
             [Tooltip("Breathe with the mouth and move the fins on top of the body wave (see FishFinMotion). Only the big medium fish do; small fish stay as they are.")]
@@ -142,12 +154,45 @@ namespace FishBreeder
         public Entry defaultModel = new Entry();
         public List<Entry> entries = new List<Entry>();
 
-        public Entry Find(string species, FinShape finShape, TailShape tailShape)
+        /// <summary>Which comet goldfish fish wear (dev setting, to compare the hand-made one with the Meshy one).</summary>
+        public enum CometLook { HandMade, Meshy, Both }
+
+        const string CometLookKey = "dev.cometLook";
+        public const string MeshyVariant = "Meshy";
+
+        public static CometLook CometChoice
         {
+            get => (CometLook)Mathf.Clamp(PlayerPrefs.GetInt(CometLookKey, 0), 0, 2);
+            set { PlayerPrefs.SetInt(CometLookKey, (int)value); PlayerPrefs.Save(); }
+        }
+
+        /// <summary>
+        /// The look variant a fish wears: the Meshy comet when the comparison setting asks for it
+        /// (every comet, or every other one for "Both", picked by <paramref name="seed"/>), else the main look.
+        /// </summary>
+        public static string VariantFor(string species, int seed)
+        {
+            if (species != Species.CometGoldfish.id) return null;
+            switch (CometChoice)
+            {
+                case CometLook.Meshy: return MeshyVariant;
+                case CometLook.Both: return (seed & 1) == 1 ? MeshyVariant : null;
+                default: return null;
+            }
+        }
+
+        public Entry Find(string species, FinShape finShape, TailShape tailShape, string variant = null)
+        {
+            if (!string.IsNullOrEmpty(variant))
+            {
+                foreach (var entry in entries)
+                    if (entry.model != null && entry.species == species && entry.variant == variant) return entry;
+            }
             Entry speciesOnly = null;
             foreach (var entry in entries)
             {
                 if (entry.model == null) continue;
+                if (!string.IsNullOrEmpty(entry.variant)) continue;
                 if (!string.IsNullOrEmpty(entry.species) && entry.species != species) continue;
                 if (!entry.matchFinsAndTail)
                 {
@@ -161,8 +206,9 @@ namespace FishBreeder
         }
 
         /// <summary>
-        /// Library with every built-in Meshy fish: the Comet Goldfish (also the default) and the
-        /// aquarium and freshwater sets in Resources/Fish, each sharing one texture atlas.
+        /// Library with every built-in fish: the hand-made Comet Goldfish (also the default, with the
+        /// Meshy comet kept as a variant to compare it with) and the Meshy aquarium and freshwater sets
+        /// in Resources/Fish, each sharing one texture atlas.
         /// Swimming values are per species: small fish beat their tails faster, angelfish and
         /// bettas glide on big fins, the armoured corydoras bends less.
         /// </summary>
@@ -171,19 +217,55 @@ namespace FishBreeder
             var library = CreateInstance<FishModelLibrary>();
             library.name = "Built-in Fish Models";
 
-            const string comet = "Fish/CometGoldfish/";
-            library.defaultModel = new Entry
+            // The comet goldfish modelled, painted and animated by hand (Tools/HandMade/comet_goldfish.py):
+            // see-through fins, a long tail that flows behind the body's beat, sculling pectorals,
+            // a mouth that gulps and gill covers that flare. Its tail fin is about 40% of the whole
+            // model, so its body starts to bend further forward (as a share of the model) than the species' value.
+            const string hand = "Fish/CometGoldfishHand/";
+            var handMade = new Entry
             {
                 displayName = "Comet Goldfish",
                 species = Species.CometGoldfish.id,
+                model = Resources.Load<GameObject>(hand + "CometGoldfishHand"),
+                albedo = Resources.Load<Texture2D>(hand + "CometGoldfishHand_Albedo"),
+                normalMap = Resources.Load<Texture2D>(hand + "CometGoldfishHand_Normal"),
+                smoothnessMap = Resources.Load<Texture2D>(hand + "CometGoldfishHand_Smoothness"),
+                smoothness = 0.8f,
+                bodyStiffness = Stiffness["CometGoldfish"],
+                tailBeatsPerSecond = 2.8f,
+                strokeStrength = 1.25f,
+                wavesPerBody = 0.9f,
+                pathFollow = 0.85f,
+                tailTwistDegrees = 7f,
+                bendStart = 0.2f,
+                tailFlowAtRest = 0.3f,
+                animateMouthAndFins = true,
+                translucentFins = true,
+                finTransmission = 0.9f,
+            };
+
+            const string comet = "Fish/CometGoldfish/";
+            var meshy = new Entry
+            {
+                displayName = "Comet Goldfish (Meshy)",
+                species = Species.CometGoldfish.id,
+                variant = MeshyVariant,
                 model = Resources.Load<GameObject>(comet + "CometGoldfish"),
                 albedo = Resources.Load<Texture2D>(comet + "CometGoldfish_Albedo"),
                 normalMap = Resources.Load<Texture2D>(comet + "CometGoldfish_Normal"),
                 bodyStiffness = Stiffness["CometGoldfish"],
             };
+            if (handMade.model == null)
+            {
+                Debug.LogWarning("[FishBreeder] Hand-made Comet Goldfish not found in Resources; using the Meshy one.");
+                meshy.variant = null;
+                library.defaultModel = meshy;
+            }
+            else library.defaultModel = handMade;
             if (library.defaultModel.model == null)
                 Debug.LogWarning("[FishBreeder] Comet Goldfish model not found in Resources; using placeholder fish.");
             library.entries.Add(library.defaultModel);
+            if (library.defaultModel != meshy) library.entries.Add(meshy);
 
             const string set = "Fish/AquariumSet/";
             var albedo = Resources.Load<Texture2D>(set + "AquariumFish_Albedo");
